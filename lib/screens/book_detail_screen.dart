@@ -976,8 +976,14 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
   }
 
   Widget _buildBottomBar(BuildContext context, Book book) {
+    // Scaffold 把 bottomNavigationBar 貼在螢幕最底。Android 三鍵導覽會蓋住按鈕，
+    // 所以只在 Android 加上系統列高度。iOS 維持原本間距。
+    final double bottomInset = Theme.of(context).platform == TargetPlatform.android
+        ? MediaQuery.viewPaddingOf(context).bottom
+        : 0;
+
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + bottomInset),
       decoration: BoxDecoration(
         color: Colors.white,
         boxShadow: [
