@@ -15,7 +15,9 @@ import 'ai_chat_screen.dart';
 import 'login_screen.dart';
 import '../widgets/custom_app_bar.dart';
 import '../widgets/cached_image_widget.dart';
+import '../widgets/book_card.dart';
 import '../services/podcast_progress_service.dart';
+import '../services/search_service.dart';
 
 class BookDetailScreen extends StatefulWidget {
   final Book book;
@@ -45,6 +47,7 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
   bool _isPlayerLoading = false;
   String? _playerError;
   DateTime? _lastProgressSave;
+  List<Book> _similarBooks = [];
 
   String get _progressBookId =>
       widget.book.orgProdId ?? widget.book.id;
@@ -78,6 +81,7 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
       await Future.wait([
         _fetchTaazeDetails(),
         _checkPodcastAvailability(),
+        _loadSimilarBooks(),
       ]);
     });
   }
@@ -92,7 +96,21 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
     await Future.wait([
       _fetchTaazeDetails(),
       _checkPodcastAvailability(),
+      _loadSimilarBooks(),
     ]);
+  }
+
+  Future<void> _loadSimilarBooks() async {
+    final lookupId = _preferredLookupId();
+    if (lookupId == null) return;
+    try {
+      final books = await SearchService.similarBooks(prodId: lookupId);
+      if (!mounted) return;
+      setState(() => _similarBooks = books);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _similarBooks = []);
+    }
   }
 
   Future<void> _fetchTaazeDetails() async {
@@ -273,6 +291,7 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                     _buildTaazeExtras(context),
                     if (_isAiTalkAllowed()) _buildAiAssistant(context, book),
                     _buildBookDescription(context, book),
+                    _buildSimilarSection(context),
                     _buildCatalogueSection(context),
             _buildReviewsSection(context),
           ],
@@ -283,6 +302,47 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
         ],
       ),
       bottomNavigationBar: _buildBottomBar(context, book),
+    );
+  }
+
+  Widget _buildSimilarSection(BuildContext context) {
+    if (_similarBooks.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Text('相似書籍', style: Theme.of(context).textTheme.titleLarge),
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 280,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            itemCount: _similarBooks.length,
+            itemBuilder: (context, index) {
+              final book = _similarBooks[index];
+              return Container(
+                width: 160,
+                margin: const EdgeInsets.only(right: 12),
+                child: BookCard(
+                  book: book,
+                  showAddToCartButton: false,
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => BookDetailScreen(book: book),
+                      ),
+                    );
+                  },
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 

@@ -30,6 +30,7 @@ import 'podcast_hub_screen.dart';
 import '../providers/auth_provider.dart';
 import '../widgets/theme_activity_section.dart';
 import '../widgets/social_feed_section.dart';
+import '../widgets/for_you_section.dart';
 import 'login_screen.dart';
 import 'main_screen.dart';
 import 'messages_hub_screen.dart';
@@ -154,6 +155,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
                   // 分類導航
                   _buildCategorySection(bookProvider.categories),
+
+                  // 依購買興趣推薦（未登入或沒有購買紀錄時不顯示）
+                  const ForYouSection(),
 
                   // 今日特惠
                   _buildTodayDealsSection(),

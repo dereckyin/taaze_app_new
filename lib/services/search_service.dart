@@ -28,6 +28,53 @@ class SearchService {
     );
   }
 
+  /// 商品頁相似書籍（Product Recommender）
+  static Future<List<Book>> similarBooks({
+    required String prodId,
+    int limit = 8,
+  }) async {
+    final id = prodId.trim();
+    if (id.isEmpty) return [];
+
+    final uri = Uri.parse('${ApiConfig.baseUrl}${ApiConfig.searchSimilarEndpoint}')
+        .replace(queryParameters: {
+      'prod_id': id,
+      'limit': limit.toString(),
+    });
+
+    final response = await http.get(uri).timeout(_timeout);
+    if (response.statusCode != 200) {
+      throw Exception('相似書籍服務異常 (${response.statusCode})');
+    }
+    final decoded = jsonDecode(utf8.decoder.convert(response.bodyBytes));
+    final List<dynamic> data = decoded['data'] ?? [];
+    return data
+        .whereType<Map<String, dynamic>>()
+        .map(Book.fromJson)
+        .where((book) => book.id.isNotEmpty && book.id != id)
+        .toList();
+  }
+
+  /// 登入會員的購買興趣推薦。沒有購買紀錄或服務不可用時回空清單。
+  static Future<List<Book>> forYou({
+    required String authToken,
+    int limit = 12,
+  }) async {
+    if (authToken.trim().isEmpty) return [];
+
+    final uri = Uri.parse('${ApiConfig.baseUrl}${ApiConfig.searchForYouEndpoint}')
+        .replace(queryParameters: {'limit': limit.toString()});
+    final response = await http.get(
+      uri,
+      headers: {'Authorization': 'Bearer $authToken'},
+    ).timeout(_timeout);
+    if (response.statusCode != 200) return [];
+
+    final decoded = jsonDecode(utf8.decoder.convert(response.bodyBytes));
+    final List<dynamic> data = decoded['data'] ?? [];
+    return data.whereType<Map<String, dynamic>>().map(Book.fromJson).toList();
+  }
+
   /// 搜尋書籍（透過後端 API，避免 Android 直接連線 www.taaze.tw 的 SSL 問題）
   static Future<SearchResultData> searchBooks({
     required String keyword,

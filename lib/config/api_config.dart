@@ -78,6 +78,8 @@ class ApiConfig {
   static const String aiTalkToBooksEndpoint = '/ai/talk-to-the-books/chat';
   static const String searchEndpoint = '/search/';
   static const String searchVectorEndpoint = '/search/vector';
+  static const String searchSimilarEndpoint = '/search/similar';
+  static const String searchForYouEndpoint = '/search/for-you';
   static const String ordersEndpoint = '/orders';
   static const String orderItemsEndpoint = '/orders/items';
   static const String checkoutTicketEndpoint = '/auth/checkout-ticket';
