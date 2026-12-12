@@ -9,6 +9,7 @@ class BannerProvider with ChangeNotifier {
   List<Banner> _banners = [];
   bool _isLoading = false;
   String? _error;
+  int _requestId = 0;
 
   List<Banner> get banners => _banners;
   bool get isLoading => _isLoading;
@@ -102,6 +103,7 @@ class BannerProvider with ChangeNotifier {
   }
 
   Future<void> _loadBanners() async {
+    final requestId = ++_requestId;
     DebugHelper.log('開始載入橫幅資料', tag: 'BannerProvider');
     _isLoading = true;
     notifyListeners();
@@ -110,6 +112,7 @@ class BannerProvider with ChangeNotifier {
       // 首先嘗試從 API 獲取資料
       DebugHelper.log('嘗試從 API 獲取橫幅資料', tag: 'BannerProvider');
       final apiBanners = await _fetchBannersFromAPI();
+      if (requestId != _requestId) return;
 
       if (apiBanners.isNotEmpty) {
         _banners = apiBanners;
@@ -118,26 +121,29 @@ class BannerProvider with ChangeNotifier {
           '成功從 API 載入 ${_banners.length} 個橫幅',
           tag: 'BannerProvider',
         );
-      } else {
-        _banners = [];
+      } else if (_banners.isEmpty) {
         _error = 'API 返回空資料';
       }
     } catch (e) {
+      if (requestId != _requestId) return;
       DebugHelper.log(
         'API 調用失敗: ${e.toString()}',
         tag: 'BannerProvider',
       );
-      if (!kReleaseMode) {
-        _loadMockData();
-        _error = 'API 連接失敗，已載入模擬資料';
-      } else {
-        _banners = [];
-        _error = '橫幅載入失敗，請稍後重試';
+      if (_banners.isEmpty) {
+        if (!kReleaseMode) {
+          _loadMockData();
+          _error = 'API 連接失敗，已載入模擬資料';
+        } else {
+          _error = '橫幅載入失敗，請稍後重試';
+        }
+      }
+    } finally {
+      if (requestId == _requestId) {
+        _isLoading = false;
+        notifyListeners();
       }
     }
-
-    _isLoading = false;
-    notifyListeners();
   }
 
   // 載入模擬資料

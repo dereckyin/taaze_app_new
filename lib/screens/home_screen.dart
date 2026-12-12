@@ -13,6 +13,7 @@ import '../providers/bestsellers_provider.dart';
 import '../providers/new_arrivals_provider.dart';
 import '../providers/ebook_new_arrivals_provider.dart';
 import '../providers/used_books_latest_provider.dart';
+import '../providers/theme_content_provider.dart';
 import '../models/banner.dart' as banner_model;
 import '../widgets/book_card.dart';
 import '../widgets/custom_app_bar.dart';
@@ -31,6 +32,7 @@ import '../providers/auth_provider.dart';
 import '../widgets/theme_activity_section.dart';
 import '../widgets/social_feed_section.dart';
 import '../widgets/for_you_section.dart';
+import '../widgets/stable_section_slot.dart';
 import 'login_screen.dart';
 import 'main_screen.dart';
 import 'messages_hub_screen.dart';
@@ -47,7 +49,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final TextEditingController _searchController = TextEditingController();
   final PageController _bannerPageController = PageController();
-  int _currentBannerIndex = 0;
+  final ScrollController _feedController = ScrollController();
   Timer? _bannerTimer;
 
   @override
@@ -74,6 +76,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _bannerTimer?.cancel();
     _searchController.dispose();
     _bannerPageController.dispose();
+    _feedController.dispose();
     super.dispose();
   }
 
@@ -87,7 +90,8 @@ class _HomeScreenState extends State<HomeScreen> {
       if (banners.isEmpty) return;
       if (!_bannerPageController.hasClients) return;
 
-          final nextIndex = (_currentBannerIndex + 1) % banners.length;
+      final currentPage = _bannerPageController.page?.round() ?? 0;
+      final nextIndex = (currentPage + 1) % banners.length;
 
       // PageController 會在還沒 attach 時丟出 assertion，需要防護。
       try {
@@ -129,69 +133,80 @@ class _HomeScreenState extends State<HomeScreen> {
           }
         },
       ),
-      // Podcast 載入失敗時不要整頁錯誤；首頁其他區塊仍可顯示。
-      body: Consumer<BookProvider>(
-        builder: (context, bookProvider, child) {
-          return RefreshIndicator(
-            onRefresh: () async {
-              await Future.wait([
-                bookProvider.loadPodcastBooks(),
-                context.read<BannerProvider>().refreshBanners(),
-              ]);
-            },
-            child: SingleChildScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // 橫幅廣告區域 - 增強視覺突出度
-                  _buildBannerSection(),
-
-                  // 快速功能區域
-                  _buildQuickActionsSection(),
-
-                  // 客服入口（溝通主幹道，置於首頁顯眼位置）
-                  _buildSupportEntryBanner(),
-
-                  // 分類導航
-                  _buildCategorySection(bookProvider.categories),
-
-                  // 依購買興趣推薦（未登入或沒有購買紀錄時不顯示）
-                  const ForYouSection(),
-
-                  // 今日特惠
-                  _buildTodayDealsSection(),
-
-                  // 折價券區域 - 移到更下方，降低視覺權重
-                  _buildCouponSection(),
-
-                  // 暢銷排行榜
-                  _buildBestsellersSection(),
-
-                  // 注目新品
-                  _buildNewReleasesSection(),
-
-                  // 電子書注目新品
-                  _buildEbookNewArrivalsSection(),
-
-                  // 最新上架二手書
-                  _buildUsedBooksSection(),
-
-                  // 書友動態
-                  const SocialFeedSection(),
-
-                  // Podcast
-                  _buildPodcastSection(),
-
-                  // 主題活動 / 百貨熱門（置於首頁最下方）
-                  const ThemeActivitySection(),
-
-                  const SizedBox(height: 20),
-                ],
-              ),
-            ),
-          );
+      // 不要用 BookProvider 包住整頁。下拉更新會 notifyListeners，
+      // 若因此重建 RefreshIndicator 裡的捲動區，內容會被拆掉變成空白。
+      body: RefreshIndicator(
+        onRefresh: () async {
+          await Future.wait([
+            context.read<BookProvider>().loadPodcastBooks(),
+            context.read<BannerProvider>().refreshBanners(),
+            context.read<TodayDealsProvider>().refreshTodayDeals(),
+            context.read<BestsellersProvider>().refreshBestsellers(),
+            context.read<NewArrivalsProvider>().refreshNewArrivals(),
+            context.read<EbookNewArrivalsProvider>().refreshEbooks(),
+            context.read<UsedBooksLatestProvider>().refreshUsedBooks(),
+            context.read<ThemeContentProvider>().load(),
+          ]);
         },
+        child: SingleChildScrollView(
+          controller: _feedController,
+          primary: false,
+          physics: const AlwaysScrollableScrollPhysics(
+            parent: ClampingScrollPhysics(),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // 橫幅廣告區域 - 增強視覺突出度
+              _buildBannerSection(),
+
+              // 快速功能區域
+              _buildQuickActionsSection(),
+
+              // 客服入口（溝通主幹道，置於首頁顯眼位置）
+              _buildSupportEntryBanner(),
+
+              // 分類導航
+              Consumer<BookProvider>(
+                builder: (context, bookProvider, _) {
+                  return _buildCategorySection(bookProvider.categories);
+                },
+              ),
+
+              // 依購買興趣推薦（未登入或沒有購買紀錄時不顯示）
+              const ForYouSection(),
+
+              // 今日特惠
+              _buildTodayDealsSection(),
+
+              // 折價券區域 - 移到更下方，降低視覺權重
+              _buildCouponSection(),
+
+              // 暢銷排行榜
+              _buildBestsellersSection(),
+
+              // 注目新品
+              _buildNewReleasesSection(),
+
+              // 電子書注目新品
+              _buildEbookNewArrivalsSection(),
+
+              // 最新上架二手書
+              _buildUsedBooksSection(),
+
+              // 書友動態
+              const SocialFeedSection(),
+
+              // Podcast
+              _buildPodcastSection(),
+
+              // 主題活動 / 百貨熱門（置於首頁最下方）
+              const ThemeActivitySection(),
+
+              const SizedBox(height: 20),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -199,98 +214,110 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildBannerSection() {
     return Consumer<BannerProvider>(
       builder: (context, bannerProvider, child) {
-        if (bannerProvider.isLoading) {
-          return Container(
-            height: 160,
-            margin: const EdgeInsets.all(16),
-            child: const Center(child: CircularProgressIndicator()),
-          );
-        }
-
-        if (bannerProvider.error != null && bannerProvider.banners.isEmpty) {
-          return Container(
-            height: 160,
-            margin: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              color: Colors.grey[100],
-            ),
-            child: Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.error_outline, size: 48, color: Colors.grey[400]),
-                  const SizedBox(height: 8),
-                  Text('橫幅載入失敗', style: TextStyle(color: Colors.grey[600])),
-                  const SizedBox(height: 8),
-                  TextButton(
-                    onPressed: () => bannerProvider.refreshBanners(),
-                    child: const Text('重試'),
-                  ),
-                ],
-              ),
-            ),
-          );
-        }
-
         final banners = bannerProvider.activeBanners;
-        if (banners.isEmpty) {
-          return const SizedBox.shrink();
-        }
-
-        return Container(
-          height: 200,
-          width: double.infinity,
-          margin: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                GestureDetector(
-                  onPanStart: (_) => _stopBannerTimer(),
-                  onPanEnd: (_) => _startBannerTimer(),
-                  child: PageView.builder(
-                    controller: _bannerPageController,
-                    onPageChanged: (index) {
-                      setState(() {
-                        _currentBannerIndex = index;
-                      });
-                    },
-                    itemCount: banners.length,
-                    itemBuilder: (context, index) {
-                      return _buildBannerCard(banners[index]);
-                    },
+        final showError = bannerProvider.error != null &&
+            banners.isEmpty &&
+            !bannerProvider.isLoading;
+        // 載入中先佔住跟正式橫幅一樣的高度，避免滑動中高度從 0 跳到 200。
+        return StableSectionSlot(
+          loading: bannerProvider.isLoading && banners.isEmpty,
+          hasItems: banners.isNotEmpty || showError,
+          placeholder: const _BannerPlaceholder(),
+          child: showError
+              ? Container(
+                  height: 200,
+                  margin: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    color: Colors.grey[100],
                   ),
-                ),
-
-              // 指示器
-              if (banners.length > 1)
-                Positioned(
-                  bottom: 16,
-                  left: 0,
-                  right: 0,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: List.generate(
-                      banners.length,
-                      (index) => Container(
-                        width: 8,
-                        height: 8,
-                        margin: const EdgeInsets.symmetric(horizontal: 4),
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: _currentBannerIndex == index
-                              ? Colors.white
-                              : Colors.white.withValues(alpha: 0.5),
+                  child: Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.error_outline,
+                          size: 48,
+                          color: Colors.grey[400],
                         ),
-                      ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '橫幅載入失敗',
+                          style: TextStyle(color: Colors.grey[600]),
+                        ),
+                        const SizedBox(height: 8),
+                        TextButton(
+                          onPressed: () => bannerProvider.refreshBanners(),
+                          child: const Text('重試'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : banners.isEmpty
+              ? const _BannerPlaceholder()
+              : Container(
+                  height: 200,
+                  width: double.infinity,
+                  margin: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        GestureDetector(
+                          onPanStart: (_) => _stopBannerTimer(),
+                          onPanEnd: (_) => _startBannerTimer(),
+                          child: PageView.builder(
+                            controller: _bannerPageController,
+                            itemCount: banners.length,
+                            itemBuilder: (context, index) {
+                              return _buildBannerCard(banners[index]);
+                            },
+                          ),
+                        ),
+                        if (banners.length > 1)
+                          Positioned(
+                            bottom: 16,
+                            left: 0,
+                            right: 0,
+                            child: AnimatedBuilder(
+                              animation: _bannerPageController,
+                              builder: (context, _) {
+                                final page = _bannerPageController.hasClients
+                                    ? (_bannerPageController.page ?? 0)
+                                    : 0.0;
+                                final current = page
+                                    .round()
+                                    .clamp(0, banners.length - 1);
+                                return Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: List.generate(
+                                    banners.length,
+                                    (index) => Container(
+                                      width: 8,
+                                      height: 8,
+                                      margin: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: current == index
+                                            ? Colors.white
+                                            : Colors.white.withValues(
+                                                alpha: 0.5,
+                                              ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
-              ],
-            ),
-          ),
         );
       },
     );
@@ -927,18 +954,15 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildTodayDealsSection() {
     return Consumer<TodayDealsProvider>(
       builder: (context, todayDealsProvider, child) {
-        if (todayDealsProvider.isLoading) {
-          return _buildBookSection(
+        return StableSectionSlot(
+          loading: todayDealsProvider.isLoading,
+          hasItems: todayDealsProvider.todayDeals.isNotEmpty,
+          placeholder: _buildSectionSkeleton('今日特惠'),
+          child: _buildBookSection(
             title: '今日特惠',
-            books: [],
+            books: todayDealsProvider.todayDeals,
             onViewAll: _openTodayDealsPage,
-          );
-        }
-
-        return _buildBookSection(
-          title: '今日特惠',
-          books: todayDealsProvider.todayDeals,
-          onViewAll: _openTodayDealsPage,
+          ),
         );
       },
     );
@@ -948,10 +972,14 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildBestsellersSection() {
     return Consumer<BestsellersProvider>(
       builder: (context, bestsellersProvider, child) {
-        if (bestsellersProvider.isLoading) {
-          return _buildRankedBookSection(
+        final bestsellers = bestsellersProvider.bestsellers;
+        return StableSectionSlot(
+          loading: bestsellersProvider.isLoading,
+          hasItems: bestsellers.isNotEmpty,
+          placeholder: _buildSectionSkeleton('暢銷排行榜'),
+          child: _buildRankedBookSection(
             title: '暢銷排行榜',
-            books: const [],
+            books: bestsellers,
             onViewAll: () {
               Navigator.push(
                 context,
@@ -965,28 +993,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               );
             },
-          );
-        }
-
-        final bestsellers = bestsellersProvider.bestsellers;
-        if (bestsellers.isEmpty) return const SizedBox.shrink();
-
-        return _buildRankedBookSection(
-          title: '暢銷排行榜',
-          books: bestsellers,
-          onViewAll: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => const BookListScreen(
-                  title: '暢銷排行榜',
-                  endpoint: '/content/bestsellers',
-                  startNum: 0,
-                  endNum: 19,
-                ),
-              ),
-            );
-          },
+          ),
         );
       },
     );
@@ -996,47 +1003,28 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildNewReleasesSection() {
     return Consumer<NewArrivalsProvider>(
       builder: (context, newArrivalsProvider, child) {
-        if (newArrivalsProvider.isLoading) {
-    return _buildBookSection(
-      title: '注目新品',
-            books: const [],
-      onViewAll: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-                  builder: (context) => BookListScreen(
-              title: '注目新品',
-                    endpoint: ApiConfig.newArrivalsEndpoint,
-              startNum: 0,
-              endNum: 19,
-            ),
-          ),
-        );
-      },
-          );
-        }
-
         final newArrivals = newArrivalsProvider.newArrivals;
-        if (newArrivals.isEmpty) {
-          return const SizedBox.shrink();
-        }
-
-        return _buildBookSection(
-          title: '注目新品',
-          books: newArrivals,
-          onViewAll: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => BookListScreen(
-                  title: '注目新品',
-                  endpoint: ApiConfig.newArrivalsEndpoint,
-                  startNum: 0,
-                  endNum: 19,
+        return StableSectionSlot(
+          loading: newArrivalsProvider.isLoading,
+          hasItems: newArrivals.isNotEmpty,
+          placeholder: _buildSectionSkeleton('注目新品'),
+          child: _buildBookSection(
+            title: '注目新品',
+            books: newArrivals,
+            onViewAll: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => BookListScreen(
+                    title: '注目新品',
+                    endpoint: ApiConfig.newArrivalsEndpoint,
+                    startNum: 0,
+                    endNum: 19,
+                  ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         );
       },
     );
@@ -1045,23 +1033,16 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildEbookNewArrivalsSection() {
     return Consumer<EbookNewArrivalsProvider>(
       builder: (context, ebookProvider, child) {
-        if (ebookProvider.isLoading) {
-          return _buildBookSection(
-            title: '電子書注目新品',
-            books: const [],
-            onViewAll: _navigateToEbookNewArrivals,
-          );
-        }
-
         final ebooks = ebookProvider.ebooks;
-        if (ebooks.isEmpty) {
-          return const SizedBox.shrink();
-        }
-
-        return _buildBookSection(
-          title: '電子書注目新品',
-          books: ebooks,
-          onViewAll: _navigateToEbookNewArrivals,
+        return StableSectionSlot(
+          loading: ebookProvider.isLoading,
+          hasItems: ebooks.isNotEmpty,
+          placeholder: _buildSectionSkeleton('電子書注目新品'),
+          child: _buildBookSection(
+            title: '電子書注目新品',
+            books: ebooks,
+            onViewAll: _navigateToEbookNewArrivals,
+          ),
         );
       },
     );
@@ -1085,23 +1066,16 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildUsedBooksSection() {
     return Consumer<UsedBooksLatestProvider>(
       builder: (context, usedProvider, child) {
-        if (usedProvider.isLoading) {
-          return _buildBookSection(
-            title: '最新上架二手書',
-            books: const [],
-            onViewAll: _navigateToUsedBooksLatest,
-          );
-        }
-
         final usedBooks = usedProvider.usedBooks;
-        if (usedBooks.isEmpty) {
-          return const SizedBox.shrink();
-        }
-
-    return _buildBookSection(
-      title: '最新上架二手書',
-      books: usedBooks,
-          onViewAll: _navigateToUsedBooksLatest,
+        return StableSectionSlot(
+          loading: usedProvider.isLoading,
+          hasItems: usedBooks.isNotEmpty,
+          placeholder: _buildSectionSkeleton('最新上架二手書'),
+          child: _buildBookSection(
+            title: '最新上架二手書',
+            books: usedBooks,
+            onViewAll: _navigateToUsedBooksLatest,
+          ),
         );
       },
     );
@@ -1126,14 +1100,16 @@ class _HomeScreenState extends State<HomeScreen> {
     return Consumer<BookProvider>(
       builder: (context, bookProvider, child) {
         final podcastBooks = bookProvider.podcastBooks;
-        if (podcastBooks.isEmpty) {
-          return const SizedBox.shrink();
-        }
-
-        return _buildBookSection(
-          title: 'Podcast',
-          books: podcastBooks,
-          onViewAll: _navigateToPodcast,
+        return StableSectionSlot(
+          loading:
+              !bookProvider.podcastSettled || bookProvider.isLoadingPodcast,
+          hasItems: podcastBooks.isNotEmpty,
+          placeholder: _buildSectionSkeleton('Podcast'),
+          child: _buildBookSection(
+            title: 'Podcast',
+            books: podcastBooks,
+            onViewAll: _navigateToPodcast,
+          ),
         );
       },
     );
@@ -1174,11 +1150,13 @@ class _HomeScreenState extends State<HomeScreen> {
           height: 280,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
+            primary: false,
             padding: const EdgeInsets.symmetric(horizontal: 16),
             itemCount: books.length,
             itemBuilder: (context, index) {
               final book = books[index];
               return Container(
+                key: ValueKey('home-book-${book.id}'),
                 width: 160,
                 margin: const EdgeInsets.only(right: 12),
                 child: BookCard(
@@ -1227,11 +1205,13 @@ class _HomeScreenState extends State<HomeScreen> {
           height: 280,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
+            primary: false,
             padding: const EdgeInsets.symmetric(horizontal: 16),
             itemCount: books.length,
             itemBuilder: (context, index) {
               final book = books[index];
               return Container(
+                key: ValueKey('home-rank-${book.id}'),
                 width: 160,
                 margin: const EdgeInsets.only(right: 12),
                 child: RankedBookCard(
@@ -1256,12 +1236,82 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// 跟真正的書列同一套標題與 280 高度，資料到了才換內容，捲動範圍不會突然變短。
+  Widget _buildSectionSkeleton(String title) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(title, style: Theme.of(context).textTheme.headlineSmall),
+              TextButton(onPressed: () {}, child: const Text('查看更多')),
+            ],
+          ),
+        ),
+        const SizedBox(
+          height: 280,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            physics: NeverScrollableScrollPhysics(),
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                _SkeletonCard(),
+                SizedBox(width: 12),
+                _SkeletonCard(),
+                SizedBox(width: 12),
+                _SkeletonCard(),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+      ],
+    );
+  }
+
   // 折價券區域 - 暫時隱藏
   Widget _buildCouponSection() {
     // 暫時不顯示折價券，保留方法方便日後恢復
     return const SizedBox.shrink();
   }
 
+}
+
+class _BannerPlaceholder extends StatelessWidget {
+  const _BannerPlaceholder();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 200,
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF3EFEC),
+        borderRadius: BorderRadius.circular(12),
+      ),
+    );
+  }
+}
+
+class _SkeletonCard extends StatelessWidget {
+  const _SkeletonCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 160,
+      height: 280,
+      decoration: BoxDecoration(
+        color: const Color(0xFFF3F3F3),
+        borderRadius: BorderRadius.circular(4),
+      ),
+    );
+  }
 }
 
 class _QuickActionItem {

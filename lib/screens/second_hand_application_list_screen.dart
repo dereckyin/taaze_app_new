@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/second_hand_application_provider.dart';
 import '../providers/auth_provider.dart';
 import '../models/second_hand_application.dart';
+import '../utils/bottom_load_guard.dart';
 import '../widgets/loading_widget.dart';
 import '../widgets/custom_app_bar.dart';
 import 'second_hand_application_detail_screen.dart';
@@ -16,6 +17,7 @@ class SecondHandApplicationListScreen extends StatefulWidget {
 
 class _SecondHandApplicationListScreenState extends State<SecondHandApplicationListScreen> {
   final ScrollController _scrollController = ScrollController();
+  final BottomLoadGuard _bottomLoad = BottomLoadGuard();
   int _currentPage = 1;
   final int _pageSize = 10;
   bool _isLoadingMore = false;
@@ -37,16 +39,15 @@ class _SecondHandApplicationListScreenState extends State<SecondHandApplicationL
   }
 
   void _onScroll() {
-    if (_scrollController.position.pixels >=
-        _scrollController.position.maxScrollExtent - 200) {
-      _loadMoreApplications();
-    }
+    if (!_scrollController.hasClients) return;
+    _bottomLoad.onScroll(_scrollController.position, _loadMoreApplications);
   }
 
   Future<void> _loadApplications({bool refresh = false}) async {
     if (refresh) {
       _currentPage = 1;
       _hasMore = true;
+      _bottomLoad.reset();
     }
 
     final authProvider = context.read<AuthProvider>();
@@ -71,7 +72,7 @@ class _SecondHandApplicationListScreenState extends State<SecondHandApplicationL
   }
 
   Future<void> _loadMoreApplications() async {
-    if (_isLoadingMore || !_hasMore) return;
+    if (!mounted || _isLoadingMore || !_hasMore) return;
 
     setState(() {
       _isLoadingMore = true;

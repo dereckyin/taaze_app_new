@@ -13,6 +13,7 @@ class ThemeContentProvider with ChangeNotifier {
   List<Book> _hotProducts = [];
   bool _isLoading = false;
   String? _error;
+  int _requestId = 0;
 
   List<ThemeActivity> get themeActivities => _themeActivities;
   List<Book> get hotProducts => _hotProducts;
@@ -24,6 +25,7 @@ class ThemeContentProvider with ChangeNotifier {
   }
 
   Future<void> load() async {
+    final requestId = ++_requestId;
     _isLoading = true;
     _error = null;
     notifyListeners();
@@ -33,17 +35,29 @@ class ThemeContentProvider with ChangeNotifier {
         _fetchThemeActivities(),
         _fetchHotProducts(),
       ]);
-      _themeActivities = results[0] as List<ThemeActivity>;
-      _hotProducts = results[1] as List<Book>;
+      if (requestId != _requestId) return;
+      final activities = results[0] as List<ThemeActivity>;
+      final products = results[1] as List<Book>;
+      final hadItems = _themeActivities.isNotEmpty || _hotProducts.isNotEmpty;
+      if (activities.isEmpty && products.isEmpty && hadItems) {
+        return;
+      }
+      _themeActivities = activities;
+      _hotProducts = products;
       if (_themeActivities.isEmpty && _hotProducts.isEmpty) {
         _error = '暫無活動內容';
       }
     } catch (e) {
-      _error = '載入失敗：${e.toString()}';
-      DebugHelper.log(_error!, tag: 'ThemeContentProvider');
+      if (requestId != _requestId) return;
+      if (_themeActivities.isEmpty && _hotProducts.isEmpty) {
+        _error = '載入失敗：${e.toString()}';
+        DebugHelper.log(_error!, tag: 'ThemeContentProvider');
+      }
     } finally {
-      _isLoading = false;
-      notifyListeners();
+      if (requestId == _requestId) {
+        _isLoading = false;
+        notifyListeners();
+      }
     }
   }
 

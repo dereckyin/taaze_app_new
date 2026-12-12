@@ -23,8 +23,8 @@ class CachedImageWidget extends StatelessWidget {
     this.borderRadius,
     this.placeholder,
     this.errorWidget,
-    this.fadeInDuration = const Duration(milliseconds: 300),
-    this.placeholderFadeInDuration = const Duration(milliseconds: 200),
+    this.fadeInDuration = Duration.zero,
+    this.placeholderFadeInDuration = Duration.zero,
   });
 
   @override
@@ -35,7 +35,9 @@ class CachedImageWidget extends StatelessWidget {
       height: height,
       fit: fit,
       fadeInDuration: fadeInDuration,
+      fadeOutDuration: Duration.zero,
       placeholderFadeInDuration: placeholderFadeInDuration,
+      useOldImageOnUrlChange: true,
       // 快取配置
       cacheManager: null, // 使用預設快取管理器
       maxWidthDiskCache: 1000, // 磁碟快取最大寬度
@@ -73,13 +75,7 @@ class CachedImageWidget extends StatelessWidget {
     return Container(
       width: width,
       height: height,
-      color: Colors.grey[200],
-      child: const Center(
-        child: CircularProgressIndicator(
-          strokeWidth: 2,
-          valueColor: AlwaysStoppedAnimation<Color>(Colors.grey),
-        ),
-      ),
+      color: const Color(0xFFF3F3F3),
     );
   }
 

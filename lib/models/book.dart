@@ -1,3 +1,21 @@
+enum BookProductKind {
+  newBook,
+  used,
+  gift,
+  returned,
+  ebook,
+  audiobook,
+  emag,
+  emagSubscription,
+}
+
+class BookPriceLine {
+  final String label;
+  final String value;
+
+  const BookPriceLine(this.label, this.value);
+}
+
 class Book {
   final String id;
   final String? orgProdId;
@@ -9,6 +27,8 @@ class Book {
   final double? listPrice;
   /// 優惠價（特價）
   final double? salePrice;
+  /// 搜尋 API 的商品類型。沒有時改從書名後綴判斷。
+  final String? productKind;
   final String imageUrl;
   final String category;
   final double rating;
@@ -53,6 +73,7 @@ class Book {
     required this.price,
     this.listPrice,
     this.salePrice,
+    this.productKind,
     required this.imageUrl,
     required this.category,
     required this.rating,
@@ -94,6 +115,131 @@ class Book {
     return '${text}折';
   }
 
+  static const List<String> _kindSuffixes = [
+    ' (二手書贈品)',
+    ' (電子有聲書)',
+    ' (電子雜誌訂閱)',
+    ' (電子雜誌)',
+    ' (二手書)',
+    ' (回頭書)',
+    ' (電子書)',
+  ];
+
+  /// 搜尋列表用的書名：拿掉後端接在後面的類型後綴，改由標籤表示。
+  String get displayTitle {
+    var text = title.trim();
+    var changed = true;
+    while (changed) {
+      changed = false;
+      for (final suffix in _kindSuffixes) {
+        if (text.endsWith(suffix)) {
+          text = text.substring(0, text.length - suffix.length).trimRight();
+          changed = true;
+        }
+      }
+    }
+    return text.isEmpty ? title : text;
+  }
+
+  BookProductKind get resolvedProductKind {
+    switch (productKind) {
+      case 'used':
+        return BookProductKind.used;
+      case 'gift':
+        return BookProductKind.gift;
+      case 'returned':
+        return BookProductKind.returned;
+      case 'ebook':
+        return BookProductKind.ebook;
+      case 'audiobook':
+        return BookProductKind.audiobook;
+      case 'emag':
+        return BookProductKind.emag;
+      case 'emag_subscription':
+        return BookProductKind.emagSubscription;
+      case 'new':
+        return BookProductKind.newBook;
+    }
+    if (title.contains('(二手書贈品)')) return BookProductKind.gift;
+    if (title.contains('(二手書)')) return BookProductKind.used;
+    if (title.contains('(回頭書)')) return BookProductKind.returned;
+    if (title.contains('(電子有聲書)')) return BookProductKind.audiobook;
+    if (title.contains('(電子雜誌訂閱)')) return BookProductKind.emagSubscription;
+    if (title.contains('(電子雜誌)')) return BookProductKind.emag;
+    if (title.contains('(電子書)')) return BookProductKind.ebook;
+    return BookProductKind.newBook;
+  }
+
+  String get productKindLabel {
+    switch (resolvedProductKind) {
+      case BookProductKind.newBook:
+        return '新書';
+      case BookProductKind.used:
+        return '二手書';
+      case BookProductKind.gift:
+        return '贈品';
+      case BookProductKind.returned:
+        return '回頭書';
+      case BookProductKind.ebook:
+        return '電子書';
+      case BookProductKind.audiobook:
+        return '有聲書';
+      case BookProductKind.emag:
+        return '電子雜誌';
+      case BookProductKind.emagSubscription:
+        return '雜誌訂閱';
+    }
+  }
+
+  /// 搜尋列表價格。沒有的行不出現。
+  /// 新書、回頭書：定價、優惠價。二手、贈品：二手價。數位商品：電子書。
+  List<BookPriceLine> get searchPriceLines {
+    final list = effectiveListPrice;
+    switch (resolvedProductKind) {
+      case BookProductKind.used:
+      case BookProductKind.gift:
+        final sale = _sellingPrice(allowSameAsList: true);
+        if (sale == null) return const [];
+        return [BookPriceLine('二手價', _formatOffer(list, sale))];
+      case BookProductKind.ebook:
+      case BookProductKind.audiobook:
+      case BookProductKind.emag:
+      case BookProductKind.emagSubscription:
+        final sale = _sellingPrice(allowSameAsList: true);
+        if (sale == null) return const [];
+        return [BookPriceLine('電子書', _formatOffer(list, sale))];
+      case BookProductKind.newBook:
+      case BookProductKind.returned:
+        final sale = _sellingPrice(allowSameAsList: false);
+        final lines = <BookPriceLine>[];
+        if (list != null) {
+          lines.add(BookPriceLine('定價', list.toStringAsFixed(0)));
+        }
+        if (sale != null) {
+          lines.add(BookPriceLine('優惠價', _formatOffer(list, sale)));
+        }
+        return lines;
+    }
+  }
+
+  /// 售價。新書若 `price` 只是定價的複本，就不另外顯示成優惠價。
+  double? _sellingPrice({required bool allowSameAsList}) {
+    final sale = salePrice;
+    if (sale != null && sale > 0) return sale;
+    if (price <= 0) return null;
+    final list = effectiveListPrice;
+    if (!allowSameAsList && list != null && price == list) return null;
+    return price;
+  }
+
+  String _formatOffer(double? list, double sale) {
+    final amount = sale.toStringAsFixed(0);
+    if (list == null || sale >= list) return amount;
+    final fold = (sale / list * 100).round();
+    if (fold <= 0 || fold >= 100) return amount;
+    return '$fold折 $amount';
+  }
+
   factory Book.fromJson(Map<String, dynamic> json) {
     final id = (json['id'] ?? json['prodId'] ?? json['prod_id'] ?? '')
         .toString();
@@ -115,6 +261,7 @@ class Book {
       price: _tryParseDouble(json['price'] ?? json['sale_price']) ?? 0.0,
       listPrice: _tryParseDouble(json['listPrice'] ?? json['list_price']),
       salePrice: _tryParseDouble(json['salePrice'] ?? json['sale_price']),
+      productKind: json['productKind']?.toString(),
       imageUrl: imageUrl,
       category: json['category'] ?? json['category_id'] ?? json['prodCatNm'] ?? '',
       rating: (json['rating'] ?? json['starLevel'] ?? 0.0).toDouble(),
@@ -159,6 +306,7 @@ class Book {
       'price': price,
       'listPrice': listPrice,
       'salePrice': salePrice,
+      'productKind': productKind,
       'imageUrl': imageUrl,
       'category': category,
       'rating': rating,
@@ -180,6 +328,7 @@ class Book {
     double? price,
     double? listPrice,
     double? salePrice,
+    String? productKind,
     String? imageUrl,
     String? category,
     double? rating,
@@ -199,6 +348,7 @@ class Book {
       price: price ?? this.price,
       listPrice: listPrice ?? this.listPrice,
       salePrice: salePrice ?? this.salePrice,
+      productKind: productKind ?? this.productKind,
       imageUrl: imageUrl ?? this.imageUrl,
       category: category ?? this.category,
       rating: rating ?? this.rating,

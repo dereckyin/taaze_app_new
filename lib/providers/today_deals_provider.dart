@@ -9,6 +9,7 @@ class TodayDealsProvider with ChangeNotifier {
   List<Book> _todayDeals = [];
   bool _isLoading = false;
   String? _error;
+  int _requestId = 0;
 
   List<Book> get todayDeals => _todayDeals;
   bool get isLoading => _isLoading;
@@ -106,6 +107,7 @@ class TodayDealsProvider with ChangeNotifier {
   }
 
   Future<void> _loadTodayDeals() async {
+    final requestId = ++_requestId;
     DebugHelper.log('開始載入今日特價資料', tag: 'TodayDealsProvider');
     _isLoading = true;
     notifyListeners();
@@ -114,6 +116,7 @@ class TodayDealsProvider with ChangeNotifier {
       // 首先嘗試從 API 獲取資料
       DebugHelper.log('嘗試從 API 獲取今日特價資料', tag: 'TodayDealsProvider');
       final apiBooks = await _fetchTodayDealsFromAPI();
+      if (requestId != _requestId) return;
 
       if (apiBooks.isNotEmpty) {
         _todayDeals = apiBooks;
@@ -122,26 +125,29 @@ class TodayDealsProvider with ChangeNotifier {
           '成功從 API 載入 ${_todayDeals.length} 個今日特價商品',
           tag: 'TodayDealsProvider',
         );
-      } else {
-        _todayDeals = [];
+      } else if (_todayDeals.isEmpty) {
         _error = 'API 返回空資料';
       }
     } catch (e) {
+      if (requestId != _requestId) return;
       DebugHelper.log(
         'API 調用失敗: ${e.toString()}',
         tag: 'TodayDealsProvider',
       );
-      if (!kReleaseMode) {
-        _loadMockData();
-        _error = 'API 連接失敗，已載入模擬資料';
-      } else {
-        _todayDeals = [];
-        _error = '今日特惠載入失敗，請稍後重試';
+      if (_todayDeals.isEmpty) {
+        if (!kReleaseMode) {
+          _loadMockData();
+          _error = 'API 連接失敗，已載入模擬資料';
+        } else {
+          _error = '今日特惠載入失敗，請稍後重試';
+        }
+      }
+    } finally {
+      if (requestId == _requestId) {
+        _isLoading = false;
+        notifyListeners();
       }
     }
-
-    _isLoading = false;
-    notifyListeners();
   }
 
   // 載入模擬資料

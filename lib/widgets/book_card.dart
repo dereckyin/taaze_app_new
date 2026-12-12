@@ -92,6 +92,119 @@ class PriceDisplay extends StatelessWidget {
   }
 }
 
+class _ProductKindBadge extends StatelessWidget {
+  final String label;
+  final BookProductKind kind;
+
+  const _ProductKindBadge({required this.label, required this.kind});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = _kindColor(kind);
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            height: 1.1,
+            color: color,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class SearchResultPrices extends StatelessWidget {
+  final Book book;
+
+  const SearchResultPrices({super.key, required this.book});
+
+  @override
+  Widget build(BuildContext context) {
+    final lines = book.searchPriceLines;
+    if (lines.isEmpty) return const SizedBox.shrink();
+    final primary = Theme.of(context).colorScheme.primary;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final line in lines)
+          Row(
+            children: [
+              SizedBox(
+                width: 58,
+                child: Text(
+                  '${line.label}:',
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.35,
+                    color: Colors.grey[600],
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  line.value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: line.label == '定價' ? 13 : 15,
+                    height: 1.35,
+                    fontWeight: line.label == '定價'
+                        ? FontWeight.w400
+                        : FontWeight.w700,
+                    color: line.label == '定價'
+                        ? Colors.grey[700]
+                        : _priceColor(line.label, primary),
+                  ),
+                ),
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+Color _kindColor(BookProductKind kind) {
+  switch (kind) {
+    case BookProductKind.newBook:
+      return const Color(0xFF1565C0);
+    case BookProductKind.used:
+      return const Color(0xFFE65100);
+    case BookProductKind.gift:
+      return const Color(0xFF2E7D32);
+    case BookProductKind.returned:
+      return const Color(0xFF6D4C41);
+    case BookProductKind.ebook:
+      return const Color(0xFF00695C);
+    case BookProductKind.audiobook:
+      return const Color(0xFF4527A0);
+    case BookProductKind.emag:
+    case BookProductKind.emagSubscription:
+      return const Color(0xFF283593);
+  }
+}
+
+Color _priceColor(String label, Color primary) {
+  switch (label) {
+    case '二手價':
+      return const Color(0xFFE65100);
+    case '電子書':
+      return const Color(0xFF00695C);
+    default:
+      return primary;
+  }
+}
+
 class BookCard extends StatelessWidget {
   final Book book;
   final VoidCallback? onTap;
@@ -232,6 +345,8 @@ class BookListTile extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onAddToCart;
   final bool showAddToCartButton;
+  /// 搜尋結果：類型標籤，以及只顯示這個商品自己的價格行。
+  final bool showProductKind;
 
   const BookListTile({
     super.key,
@@ -239,6 +354,7 @@ class BookListTile extends StatelessWidget {
     this.onTap,
     this.onAddToCart,
     this.showAddToCartButton = true,
+    this.showProductKind = false,
   });
 
   @override
@@ -268,9 +384,16 @@ class BookListTile extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (showProductKind) ...[
+                      _ProductKindBadge(
+                        label: book.productKindLabel,
+                        kind: book.resolvedProductKind,
+                      ),
+                      const SizedBox(height: 4),
+                    ],
                     // 書名 - 更顯眼
                     Text(
-                      book.title,
+                      showProductKind ? book.displayTitle : book.title,
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.bold,
                         fontSize: 16,
@@ -290,27 +413,34 @@ class BookListTile extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    const SizedBox(height: 6),
-                    // 評分
-                    Row(
-                      children: [
-                        const Icon(Icons.star, size: 14, color: Colors.amber),
-                        const SizedBox(width: 4),
-                        Text(
-                          '${book.rating} (${book.reviewCount})',
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: Colors.grey[600], fontSize: 12),
-                        ),
-                      ],
-                    ),
+                    if (!showProductKind) ...[
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          const Icon(Icons.star, size: 14, color: Colors.amber),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${book.rating} (${book.reviewCount})',
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  color: Colors.grey[600],
+                                  fontSize: 12,
+                                ),
+                          ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 8),
                     // 價格 - 更顯眼
-                    PriceDisplay(
-                      book: book,
-                      saleFontSize: 16,
-                      listFontSize: 12,
-                      badgeFontSize: 10,
-                    ),
+                    if (showProductKind)
+                      SearchResultPrices(book: book)
+                    else
+                      PriceDisplay(
+                        book: book,
+                        saleFontSize: 16,
+                        listFontSize: 12,
+                        badgeFontSize: 10,
+                      ),
                   ],
                 ),
               ),

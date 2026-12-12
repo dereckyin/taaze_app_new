@@ -7,6 +7,7 @@ import '../models/theme_activity.dart';
 import '../providers/theme_content_provider.dart';
 import '../screens/book_detail_screen.dart';
 import '../widgets/cached_image_widget.dart';
+import 'stable_section_slot.dart';
 
 class ThemeActivitySection extends StatelessWidget {
   const ThemeActivitySection({super.key});
@@ -15,26 +16,22 @@ class ThemeActivitySection extends StatelessWidget {
   Widget build(BuildContext context) {
     return Consumer<ThemeContentProvider>(
       builder: (context, provider, _) {
-        if (provider.isLoading &&
-            provider.themeActivities.isEmpty &&
-            provider.hotProducts.isEmpty) {
-          return const Padding(
-            padding: EdgeInsets.all(24),
-            child: Center(child: CircularProgressIndicator()),
-          );
-        }
+        final hasItems = provider.themeActivities.isNotEmpty ||
+            provider.hotProducts.isNotEmpty;
+        final showError = provider.error != null &&
+            !hasItems &&
+            !provider.isLoading;
 
-        if (provider.themeActivities.isEmpty && provider.hotProducts.isEmpty) {
-          if (provider.error != null) {
-            return _RetryBanner(
-              message: provider.error!,
-              onRetry: provider.load,
-            );
-          }
-          return const SizedBox.shrink();
-        }
-
-        return Column(
+        return StableSectionSlot(
+          loading: provider.isLoading && !hasItems,
+          hasItems: hasItems || showError,
+          placeholder: const _ThemePlaceholder(),
+          child: showError
+              ? _RetryBanner(
+                  message: provider.error!,
+                  onRetry: provider.load,
+                )
+              : Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (provider.hotProducts.isNotEmpty) ...[
@@ -70,6 +67,7 @@ class ThemeActivitySection extends StatelessWidget {
               const SizedBox(height: 8),
             ],
           ],
+        ),
         );
       },
     );
@@ -181,6 +179,50 @@ class _HotProductCard extends StatelessWidget {
               style: const TextStyle(fontSize: 12),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ThemePlaceholder extends StatelessWidget {
+  const _ThemePlaceholder();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _title(context, '百貨熱門'),
+        _block(220),
+        const SizedBox(height: 16),
+        _title(context, '主題活動'),
+        _block(140),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+
+  Widget _title(BuildContext context, String text) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      child: Text(
+        text,
+        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    );
+  }
+
+  Widget _block(double height) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Container(
+        height: height,
+        decoration: BoxDecoration(
+          color: const Color(0xFFF3F3F3),
+          borderRadius: BorderRadius.circular(12),
         ),
       ),
     );

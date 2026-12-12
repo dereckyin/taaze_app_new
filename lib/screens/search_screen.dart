@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../utils/bottom_load_guard.dart';
 import '../widgets/book_card.dart';
 import '../widgets/loading_widget.dart';
 import '../services/search_service.dart';
@@ -19,6 +20,7 @@ class _SearchScreenState extends State<SearchScreen> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
+  final BottomLoadGuard _bottomLoad = BottomLoadGuard();
   List<Book> _searchResults = [];
   bool _isSearching = false;
   bool _isLoadingMore = false;
@@ -42,15 +44,20 @@ class _SearchScreenState extends State<SearchScreen> {
     _searchController.text = widget.query;
     if (widget.query.isNotEmpty) {
       _performSearch(widget.query);
+    } else {
+      // 空白進入才打開鍵盤；已帶關鍵字進來時直接看結果。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _searchFocusNode.requestFocus();
+      });
     }
 
     // 設置滾動監聽器以實現無限滾動
     _scrollController.addListener(_onScroll);
+  }
 
-    // 延遲聚焦，確保TextField完全建立後再聚焦
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _searchFocusNode.requestFocus();
-    });
+  void _dismissKeyboard() {
+    _searchFocusNode.unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
   }
 
   @override
@@ -62,14 +69,14 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   void _onScroll() {
-    if (_scrollController.position.pixels >=
-        _scrollController.position.maxScrollExtent - 200) {
-      _loadMoreResults();
-    }
+    if (!_scrollController.hasClients) return;
+    _bottomLoad.onScroll(_scrollController.position, _loadMoreResults);
   }
 
   void _loadMoreResults() async {
-    if (_isLoadingMore || !_hasMoreData || _currentQuery.isEmpty) return;
+    if (!mounted || _isLoadingMore || !_hasMoreData || _currentQuery.isEmpty) {
+      return;
+    }
 
     setState(() {
       _isLoadingMore = true;
@@ -105,6 +112,9 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Future<void> _performSearch(String query) async {
     final trimmedQuery = query.trim();
+    if (trimmedQuery.isNotEmpty) {
+      _dismissKeyboard();
+    }
 
     if (trimmedQuery.isEmpty) {
       setState(() {
@@ -118,6 +128,7 @@ class _SearchScreenState extends State<SearchScreen> {
       return;
     }
 
+    _bottomLoad.reset();
     if (mounted) {
       setState(() {
         _isSearching = true;
@@ -169,7 +180,7 @@ class _SearchScreenState extends State<SearchScreen> {
           child: TextField(
             controller: _searchController,
             focusNode: _searchFocusNode,
-            autofocus: true, // 自動聚焦，讓鍵盤自動顯示
+            autofocus: widget.query.isEmpty,
             style: const TextStyle(color: Colors.white),
             decoration: InputDecoration(
               hintText: '搜尋書籍...',
@@ -401,6 +412,7 @@ class _SearchScreenState extends State<SearchScreen> {
         Expanded(
           child: ListView.builder(
             controller: _scrollController,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: const EdgeInsets.symmetric(horizontal: 16),
             itemCount: _searchResults.length + (_hasMoreData ? 1 : 0),
             itemBuilder: (context, index) {
@@ -412,6 +424,7 @@ class _SearchScreenState extends State<SearchScreen> {
               final book = _searchResults[index];
               return BookListTile(
                 book: book,
+                showProductKind: true,
                 showAddToCartButton: false, // 移除購物車按鈕
                 onTap: () {
                   Navigator.push(
@@ -430,8 +443,8 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Widget _buildLoadingMoreIndicator() {
-    return Container(
-      padding: const EdgeInsets.all(16),
+    return SizedBox(
+      height: 56,
       child: Center(
         child: _isLoadingMore
             ? const Row(

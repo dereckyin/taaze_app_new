@@ -10,6 +10,7 @@ class BestsellersProvider with ChangeNotifier {
   List<Book> _bestsellers = [];
   bool _isLoading = false;
   String? _error;
+  int _requestId = 0;
 
   List<Book> get bestsellers => _bestsellers;
   bool get isLoading => _isLoading;
@@ -60,6 +61,7 @@ class BestsellersProvider with ChangeNotifier {
   }
 
   Future<void> _loadBestsellers({int? startNum, int? endNum}) async {
+    final requestId = ++_requestId;
     _isLoading = true;
     notifyListeners();
     final int start = startNum ?? _defaultStart;
@@ -72,6 +74,7 @@ class BestsellersProvider with ChangeNotifier {
 
     try {
       final apiBooks = await _fetchBestsellersFromAPI(startNum: start, endNum: end);
+      if (requestId != _requestId) return;
       if (apiBooks.isNotEmpty) {
         _bestsellers = apiBooks;
         _error = null;
@@ -79,20 +82,25 @@ class BestsellersProvider with ChangeNotifier {
           '暢銷榜資料已由API取得，共 ${_bestsellers.length} 筆',
           tag: 'BestsellersProvider',
         );
-      } else {
+      } else if (_bestsellers.isEmpty) {
         DebugHelper.log('API 返回空資料，改用 mock', tag: 'BestsellersProvider');
         _useMockData('API 返回空資料');
       }
     } catch (e) {
+      if (requestId != _requestId) return;
       DebugHelper.log(
         '暢銷榜API取得失敗，改用 mock: ${e.toString()}',
         tag: 'BestsellersProvider',
       );
-      _useMockData('API 連線失敗：${e.toString()}');
+      if (_bestsellers.isEmpty) {
+        _useMockData('API 連線失敗：${e.toString()}');
+      }
+    } finally {
+      if (requestId == _requestId) {
+        _isLoading = false;
+        notifyListeners();
+      }
     }
-
-    _isLoading = false;
-    notifyListeners();
   }
 
   Future<List<Book>> _fetchBestsellersFromAPI({

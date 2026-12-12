@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../providers/book_provider.dart';
 import '../services/podcast_progress_service.dart';
+import '../utils/bottom_load_guard.dart';
 import '../widgets/custom_app_bar.dart';
 import '../widgets/loading_widget.dart';
 import '../widgets/podcast_hub_book_tile.dart';
@@ -17,6 +18,7 @@ class PodcastHubScreen extends StatefulWidget {
 
 class _PodcastHubScreenState extends State<PodcastHubScreen> {
   final ScrollController _scrollController = ScrollController();
+  final BottomLoadGuard _bottomLoad = BottomLoadGuard();
   Map<String, int> _progressMs = {};
 
   @override
@@ -38,10 +40,15 @@ class _PodcastHubScreenState extends State<PodcastHubScreen> {
 
   void _onScroll() {
     if (!_scrollController.hasClients) return;
-    if (_scrollController.position.pixels >=
-        _scrollController.position.maxScrollExtent - 320) {
-      context.read<BookProvider>().loadMorePodcastBooks();
-    }
+    _bottomLoad.onScroll(
+      _scrollController.position,
+      () {
+        if (!mounted) return;
+        context.read<BookProvider>().loadMorePodcastBooks();
+      },
+      trigger: 320,
+      rearm: 720,
+    );
   }
 
   Future<void> _loadProgress() async {

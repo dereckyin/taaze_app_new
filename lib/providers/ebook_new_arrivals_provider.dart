@@ -10,6 +10,7 @@ class EbookNewArrivalsProvider with ChangeNotifier {
   List<Book> _ebooks = [];
   bool _isLoading = false;
   String? _error;
+  int _requestId = 0;
 
   List<Book> get ebooks => _ebooks;
   bool get isLoading => _isLoading;
@@ -59,6 +60,7 @@ class EbookNewArrivalsProvider with ChangeNotifier {
   }
 
   Future<void> _loadEbooks({int? startNum, int? endNum}) async {
+    final requestId = ++_requestId;
     _isLoading = true;
     notifyListeners();
 
@@ -76,6 +78,7 @@ class EbookNewArrivalsProvider with ChangeNotifier {
         endNum: end,
       );
 
+      if (requestId != _requestId) return;
       if (apiBooks.isNotEmpty) {
         _ebooks = apiBooks;
         _error = null;
@@ -83,20 +86,25 @@ class EbookNewArrivalsProvider with ChangeNotifier {
           '電子書注目新品資料已由API取得，共 ${_ebooks.length} 筆',
           tag: 'EbookNewArrivalsProvider',
         );
-      } else {
+      } else if (_ebooks.isEmpty) {
         DebugHelper.log('API 返回空資料，改用 mock', tag: 'EbookNewArrivalsProvider');
         _useMockData('API 返回空資料');
       }
     } catch (e) {
+      if (requestId != _requestId) return;
       DebugHelper.log(
         '電子書注目新品 API 取得失敗，改用 mock: ${e.toString()}',
         tag: 'EbookNewArrivalsProvider',
       );
-      _useMockData('API 連線失敗：${e.toString()}');
+      if (_ebooks.isEmpty) {
+        _useMockData('API 連線失敗：${e.toString()}');
+      }
+    } finally {
+      if (requestId == _requestId) {
+        _isLoading = false;
+        notifyListeners();
+      }
     }
-
-    _isLoading = false;
-    notifyListeners();
   }
 
   Future<List<Book>> _fetchEbooksFromAPI({

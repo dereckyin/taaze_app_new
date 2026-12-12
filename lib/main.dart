@@ -124,29 +124,77 @@ class _AppHomeState extends State<AppHome> {
   }
 }
 
-/// 啟動載入畫面（置中顯示 Logo）
-class SplashScreen extends StatelessWidget {
+/// 啟動載入畫面。底色跟 logo 圖檔的畫布同一色，避免白底上浮出一塊灰。
+class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
+
+  @override
+  State<SplashScreen> createState() => _SplashScreenState();
+}
+
+class _SplashScreenState extends State<SplashScreen>
+    with SingleTickerProviderStateMixin {
+  /// temp_icons/taaze_icon.png 四角取樣約為 #F3EFEC。
+  static const Color _canvas = Color(0xFFF3EFEC);
+
+  late final AnimationController _controller;
+  late final Animation<double> _fade;
+  late final Animation<double> _scale;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 700),
+    );
+    final curve = CurvedAnimation(
+      parent: _controller,
+      curve: Curves.easeOutCubic,
+    );
+    _fade = curve;
+    _scale = Tween<double>(begin: 0.86, end: 1).animate(curve);
+    _controller.forward();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: _canvas,
       body: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // 將專案圖示置中作為啟動畫面 Logo
-            Image.asset(
-              'temp_icons/taaze_icon.png',
-              width: 120,
-              height: 120,
-              fit: BoxFit.contain,
+            FadeTransition(
+              opacity: _fade,
+              child: ScaleTransition(
+                scale: _scale,
+                child: Image.asset(
+                  'temp_icons/taaze_icon.png',
+                  width: 132,
+                  height: 132,
+                  fit: BoxFit.contain,
+                  gaplessPlayback: true,
+                ),
+              ),
             ),
-            const SizedBox(height: 16),
-            const SizedBox(
-              height: 20,
-              width: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
+            const SizedBox(height: 28),
+            FadeTransition(
+              opacity: _fade,
+              child: const SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: AppTheme.primaryColor,
+                ),
+              ),
             ),
           ],
         ),

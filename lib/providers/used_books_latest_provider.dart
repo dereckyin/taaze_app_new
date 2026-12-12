@@ -10,6 +10,7 @@ class UsedBooksLatestProvider with ChangeNotifier {
   List<Book> _usedBooks = [];
   bool _isLoading = false;
   String? _error;
+  int _requestId = 0;
 
   List<Book> get usedBooks => _usedBooks;
   bool get isLoading => _isLoading;
@@ -24,6 +25,7 @@ class UsedBooksLatestProvider with ChangeNotifier {
   }
 
   Future<void> _loadUsedBooks() async {
+    final requestId = ++_requestId;
     _isLoading = true;
     notifyListeners();
 
@@ -38,23 +40,30 @@ class UsedBooksLatestProvider with ChangeNotifier {
         endNum: _defaultEnd,
       );
 
-      _usedBooks = apiBooks;
-      _error = null;
+      if (requestId != _requestId) return;
+      if (apiBooks.isNotEmpty || _usedBooks.isEmpty) {
+        _usedBooks = apiBooks;
+        _error = null;
+      }
       DebugHelper.log(
         '最新上架二手書資料已由API取得，共 ${_usedBooks.length} 筆',
         tag: 'UsedBooksLatestProvider',
       );
     } catch (e) {
+      if (requestId != _requestId) return;
       DebugHelper.log(
         '最新上架二手書 API 取得失敗: ${e.toString()}',
         tag: 'UsedBooksLatestProvider',
       );
-      _error = '載入失敗：${e.toString()}';
-      _usedBooks = [];
+      if (_usedBooks.isEmpty) {
+        _error = '載入失敗：${e.toString()}';
+      }
+    } finally {
+      if (requestId == _requestId) {
+        _isLoading = false;
+        notifyListeners();
+      }
     }
-
-    _isLoading = false;
-    notifyListeners();
   }
 
   Future<List<Book>> _fetchUsedBooksFromAPI({

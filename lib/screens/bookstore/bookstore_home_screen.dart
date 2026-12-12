@@ -7,6 +7,7 @@ import '../../models/bookstore.dart';
 import '../../providers/bookstore_provider.dart';
 import '../../services/bookstore_service.dart';
 import '../../theme/app_theme.dart';
+import '../../utils/bottom_load_guard.dart';
 import 'bookstore_bag_screen.dart';
 import 'bookstore_product_screen.dart';
 import 'bookstore_scan_screen.dart';
@@ -24,6 +25,7 @@ class BookstoreHomeScreen extends StatefulWidget {
 class _BookstoreHomeScreenState extends State<BookstoreHomeScreen> {
   final _search = TextEditingController();
   final _scroll = ScrollController();
+  final _bottomLoad = BottomLoadGuard();
   Timer? _debounce;
 
   List<BookstoreCategory> _categories = const [];
@@ -39,13 +41,21 @@ class _BookstoreHomeScreenState extends State<BookstoreHomeScreen> {
   @override
   void initState() {
     super.initState();
-    _scroll.addListener(() {
-      if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 400) _loadMore();
-    });
+    _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadCategories();
       _reload();
     });
+  }
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    _bottomLoad.onScroll(
+      _scroll.position,
+      _loadMore,
+      trigger: 400,
+      rearm: 800,
+    );
   }
 
   @override
@@ -72,6 +82,7 @@ class _BookstoreHomeScreenState extends State<BookstoreHomeScreen> {
 
   Future<void> _reload() async {
     _generation++;
+    _bottomLoad.reset();
     setState(() {
       _items.clear();
       _page = 0;
@@ -83,7 +94,7 @@ class _BookstoreHomeScreenState extends State<BookstoreHomeScreen> {
   }
 
   Future<void> _loadMore() async {
-    if (_loading || !_hasMore) return;
+    if (!mounted || _loading || !_hasMore) return;
     final generation = _generation;
     final token = await requireToken(context);
     final storeId = _storeId;

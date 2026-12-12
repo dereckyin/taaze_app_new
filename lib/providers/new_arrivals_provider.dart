@@ -8,6 +8,7 @@ import '../utils/debug_helper.dart';
 
 class NewArrivalsProvider with ChangeNotifier {
   List<Book> _newArrivals = [];
+  int _requestId = 0;
   bool _isLoading = false;
   String? _error;
 
@@ -59,6 +60,7 @@ class NewArrivalsProvider with ChangeNotifier {
   }
 
   Future<void> _loadNewArrivals({int? startNum, int? endNum}) async {
+    final requestId = ++_requestId;
     _isLoading = true;
     notifyListeners();
 
@@ -76,6 +78,7 @@ class NewArrivalsProvider with ChangeNotifier {
         endNum: end,
       );
 
+      if (requestId != _requestId) return;
       if (apiBooks.isNotEmpty) {
         _newArrivals = apiBooks;
         _error = null;
@@ -83,20 +86,25 @@ class NewArrivalsProvider with ChangeNotifier {
           '注目新品資料已由API取得，共 ${_newArrivals.length} 筆',
           tag: 'NewArrivalsProvider',
         );
-      } else {
+      } else if (_newArrivals.isEmpty) {
         DebugHelper.log('API 返回空資料，改用 mock', tag: 'NewArrivalsProvider');
         _useMockData('API 返回空資料');
       }
     } catch (e) {
+      if (requestId != _requestId) return;
       DebugHelper.log(
         '注目新品 API 取得失敗，改用 mock: ${e.toString()}',
         tag: 'NewArrivalsProvider',
       );
-      _useMockData('API 連線失敗：${e.toString()}');
+      if (_newArrivals.isEmpty) {
+        _useMockData('API 連線失敗：${e.toString()}');
+      }
+    } finally {
+      if (requestId == _requestId) {
+        _isLoading = false;
+        notifyListeners();
+      }
     }
-
-    _isLoading = false;
-    notifyListeners();
   }
 
   Future<List<Book>> _fetchNewArrivalsFromAPI({

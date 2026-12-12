@@ -25,6 +25,7 @@ class BookProvider with ChangeNotifier {
   List<Book> _usedBooks = [];
   List<Book> _podcastBooks = [];
   bool _isLoadingPodcast = false;
+  bool _podcastSettled = false;
   int _podcastPage = 1;
   int _podcastTotal = 0;
   bool _podcastHasMore = true;
@@ -71,6 +72,7 @@ class BookProvider with ChangeNotifier {
 
   bool get isLoading => _isLoading;
   bool get isLoadingPodcast => _isLoadingPodcast;
+  bool get podcastSettled => _podcastSettled;
   String? get error => _error;
 
   // 新增的getter
@@ -1019,14 +1021,14 @@ class BookProvider with ChangeNotifier {
       }
     } catch (e) {
       DebugHelper.log('Podcast書籍載入失敗: ${e.toString()}', tag: 'BookProvider');
-      // 不寫入全域 _error，避免首頁整頁顯示錯誤
-      if (page == 1) {
-        _podcastBooks = [];
+      // 重新整理失敗時保留畫面上的書，避免首頁區塊被清成空白。
+      if (page == 1 && _podcastBooks.isEmpty) {
         _podcastHasMore = false;
         _podcastTotal = 0;
       }
     } finally {
       _isLoadingPodcast = false;
+      _podcastSettled = true;
       notifyListeners();
     }
   }

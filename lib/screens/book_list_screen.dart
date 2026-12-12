@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../config/api_config.dart';
 import '../providers/book_provider.dart';
 import '../providers/cart_provider.dart';
+import '../utils/bottom_load_guard.dart';
 import '../widgets/book_card.dart';
 import '../widgets/loading_widget.dart';
 import 'book_detail_screen.dart';
@@ -39,6 +40,7 @@ class BookListScreen extends StatefulWidget {
 
 class _BookListScreenState extends State<BookListScreen> {
   final ScrollController _scrollController = ScrollController();
+  final BottomLoadGuard _bottomLoad = BottomLoadGuard();
   bool _isLoadingMore = false;
   late int _nextStart;
   late int _pageSize;
@@ -68,15 +70,14 @@ class _BookListScreenState extends State<BookListScreen> {
   }
 
   void _onScroll() {
-    if (_scrollController.position.pixels >=
-        _scrollController.position.maxScrollExtent - 200) {
-      _loadMoreBooks();
-    }
+    if (!_scrollController.hasClients) return;
+    _bottomLoad.onScroll(_scrollController.position, _loadMoreBooks);
   }
 
   Future<void> _loadFirstPage() async {
     final bookProvider = context.read<BookProvider>();
     bookProvider.resetPagination();
+    _bottomLoad.reset();
     _nextStart = widget.startNum;
 
     // 根據endpoint決定載入策略
@@ -113,7 +114,7 @@ class _BookListScreenState extends State<BookListScreen> {
   }
 
   Future<void> _loadMoreBooks() async {
-    if (_isLoadingMore) return;
+    if (!mounted || _isLoadingMore) return;
     final bookProvider = context.read<BookProvider>();
     if (!bookProvider.hasMore) return;
 

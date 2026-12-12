@@ -6,6 +6,7 @@ import '../providers/auth_provider.dart';
 import '../providers/social_feed_provider.dart';
 import '../screens/book_detail_screen.dart';
 import '../screens/login_screen.dart';
+import 'stable_section_slot.dart';
 
 class SocialFeedSection extends StatefulWidget {
   const SocialFeedSection({super.key});
@@ -16,6 +17,7 @@ class SocialFeedSection extends StatefulWidget {
 
 class _SocialFeedSectionState extends State<SocialFeedSection> {
   String? _loadedForCustId;
+  bool _pending = false;
 
   void _scheduleLoadIfNeeded() {
     final auth = context.read<AuthProvider>();
@@ -23,12 +25,14 @@ class _SocialFeedSectionState extends State<SocialFeedSection> {
     final custId = auth.user!.id;
     if (_loadedForCustId == custId) return;
     _loadedForCustId = custId;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    _pending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      context.read<SocialFeedProvider>().loadForUser(
+      await context.read<SocialFeedProvider>().loadForUser(
             custId,
             authToken: auth.authToken,
           );
+      if (mounted) setState(() => _pending = false);
     });
   }
 
@@ -46,35 +50,31 @@ class _SocialFeedSectionState extends State<SocialFeedSection> {
           return _guestPrompt(context);
         }
 
-        if (feedProvider.isLoading && feedProvider.items.isEmpty) {
-          return const Padding(
-            padding: EdgeInsets.all(16),
-            child: Center(child: CircularProgressIndicator()),
-          );
-        }
+        final hasItems = feedProvider.items.isNotEmpty;
+        final showError =
+            feedProvider.error != null && !hasItems && !feedProvider.isLoading;
 
-        if (feedProvider.items.isEmpty) {
-          if (feedProvider.error != null) {
-            return Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  Expanded(child: Text(feedProvider.error!)),
-                  TextButton(
-                    onPressed: () => feedProvider.loadForUser(
-                      authProvider.user!.id,
-                      authToken: authProvider.authToken,
-                    ),
-                    child: const Text('重試'),
+        return StableSectionSlot(
+          loading: (_pending || feedProvider.isLoading) && !hasItems,
+          hasItems: hasItems || showError,
+          placeholder: const _SocialPlaceholder(),
+          child: showError
+              ? Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      Expanded(child: Text(feedProvider.error!)),
+                      TextButton(
+                        onPressed: () => feedProvider.loadForUser(
+                          authProvider.user!.id,
+                          authToken: authProvider.authToken,
+                        ),
+                        child: const Text('重試'),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            );
-          }
-          return const SizedBox.shrink();
-        }
-
-        return Column(
+                )
+              : Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
@@ -124,6 +124,7 @@ class _SocialFeedSectionState extends State<SocialFeedSection> {
             }),
             const SizedBox(height: 8),
           ],
+        ),
         );
       },
     );
@@ -145,6 +146,36 @@ class _SocialFeedSectionState extends State<SocialFeedSection> {
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+class _SocialPlaceholder extends StatelessWidget {
+  const _SocialPlaceholder();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '書友動態',
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            height: 72,
+            decoration: BoxDecoration(
+              color: const Color(0xFFF3F3F3),
+              borderRadius: BorderRadius.circular(8),
+            ),
+          ),
+        ],
       ),
     );
   }
