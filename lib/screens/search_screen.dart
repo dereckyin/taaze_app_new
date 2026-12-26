@@ -26,6 +26,7 @@ class _SearchScreenState extends State<SearchScreen> {
   bool _isLoadingMore = false;
   bool _hasMoreData = true;
   int _currentPage = 1;
+  int _totalCount = 0;
   String _currentQuery = '';
   String? _error;
   String? _searchIntentHint;
@@ -96,6 +97,9 @@ class _SearchScreenState extends State<SearchScreen> {
             _searchResults.addAll(moreResults.books);
             _currentPage++;
             _hasMoreData = moreResults.hasMore;
+            if (moreResults.totalCount > 0) {
+              _totalCount = moreResults.totalCount;
+            }
           }
           _isLoadingMore = false;
         });
@@ -124,6 +128,7 @@ class _SearchScreenState extends State<SearchScreen> {
         _error = null;
         _currentPage = 1;
         _hasMoreData = true;
+        _totalCount = 0;
       });
       return;
     }
@@ -152,6 +157,9 @@ class _SearchScreenState extends State<SearchScreen> {
           _isSearching = false;
           _currentPage = 1;
           _hasMoreData = results.hasMore;
+          _totalCount = results.totalCount > 0
+              ? results.totalCount
+              : results.books.length;
         });
       }
     } catch (e) {
@@ -370,7 +378,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   Text('搜尋結果', style: Theme.of(context).textTheme.titleLarge),
                   const SizedBox(width: 8),
                   Text(
-                    '(${_searchResults.length} 本書)',
+                    '(${_totalCount > 0 ? _totalCount : _searchResults.length} 本書)',
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       color: Colors.grey[600],
                     ),

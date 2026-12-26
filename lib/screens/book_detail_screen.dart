@@ -6,7 +6,9 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:http/http.dart' as http;
 import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models/book.dart';
+import '../models/book_detail_extras.dart';
 import '../providers/cart_provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/ai_chat_provider.dart';
@@ -18,6 +20,8 @@ import '../widgets/cached_image_widget.dart';
 import '../widgets/book_card.dart';
 import '../services/podcast_progress_service.dart';
 import '../services/search_service.dart';
+import '../services/book_detail_extras_service.dart';
+import '../utils/book_text.dart';
 
 class BookDetailScreen extends StatefulWidget {
   final Book book;
@@ -48,6 +52,12 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
   String? _playerError;
   DateTime? _lastProgressSave;
   List<Book> _similarBooks = [];
+  List<RankTag> _rankTags = [];
+  List<BookComment> _comments = [];
+  int _commentTotal = 0;
+  int _commentPage = 1;
+  bool _isLoadingComments = false;
+  bool _isLoadingMoreComments = false;
 
   String get _progressBookId =>
       widget.book.orgProdId ?? widget.book.id;
@@ -82,6 +92,8 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
         _fetchTaazeDetails(),
         _checkPodcastAvailability(),
         _loadSimilarBooks(),
+        _loadRankTags(),
+        _loadComments(),
       ]);
     });
   }
@@ -97,7 +109,61 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
       _fetchTaazeDetails(),
       _checkPodcastAvailability(),
       _loadSimilarBooks(),
+      _loadRankTags(),
+      _loadComments(),
     ]);
+  }
+
+  Future<void> _loadRankTags() async {
+    final lookupId = _preferredLookupId();
+    if (lookupId == null) return;
+    try {
+      final tags = await BookDetailExtrasService.fetchRankTags(lookupId);
+      if (!mounted) return;
+      setState(() => _rankTags = tags);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _rankTags = []);
+    }
+  }
+
+  Future<void> _loadComments({int page = 1, bool append = false}) async {
+    final lookupId = _preferredLookupId();
+    if (lookupId == null) return;
+    setState(() {
+      if (append) {
+        _isLoadingMoreComments = true;
+      } else {
+        _isLoadingComments = true;
+      }
+    });
+    try {
+      final result = await BookDetailExtrasService.fetchComments(
+        lookupId,
+        page: page,
+      );
+      if (!mounted) return;
+      setState(() {
+        _commentTotal = result.total;
+        _commentPage = result.page;
+        _comments = append ? [..._comments, ...result.items] : result.items;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      if (!append) {
+        setState(() {
+          _comments = [];
+          _commentTotal = 0;
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoadingComments = false;
+          _isLoadingMoreComments = false;
+        });
+      }
+    }
   }
 
   Future<void> _loadSimilarBooks() async {
@@ -290,6 +356,7 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                     _buildBookDetails(context, book),
                     _buildTaazeExtras(context),
                     if (_isAiTalkAllowed()) _buildAiAssistant(context, book),
+                    _buildRankTagsSection(context),
                     _buildBookDescription(context, book),
                     _buildSimilarSection(context),
                     _buildCatalogueSection(context),
@@ -405,7 +472,7 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      '(${book.reviewCount} 評論)',
+                      '(${_commentTotal > 0 ? _commentTotal : book.reviewCount} 評論)',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
@@ -690,8 +757,7 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
           const SizedBox(height: 16),
           Text(
             _normalizeDescription(book.description),
-            style: Theme.of(context).textTheme.bodyLarge,
-            textAlign: TextAlign.justify,
+            style: Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.55),
           ),
         ],
       ),
@@ -980,6 +1046,44 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
     );
   }
 
+  Widget _buildRankTagsSection(BuildContext context) {
+    final tags = <RankTag>[
+      if ((_taazeRaw?['outOfPrint']?.toString() ?? '').toUpperCase() == 'Y')
+        const RankTag(pkNo: '', name: '絕版讀賣'),
+      ..._rankTags,
+    ];
+    if (tags.isEmpty) return const SizedBox.shrink();
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: tags.map((tag) {
+          final canOpen = tag.pkNo.isNotEmpty;
+          return ActionChip(
+            label: Text(tag.name),
+            onPressed: canOpen
+                ? () async {
+                    final orgProdId = _preferredLookupId() ?? '';
+                    final uri = Uri.parse(tag.listUrl(orgProdId));
+                    await launchUrl(uri, mode: LaunchMode.externalApplication);
+                  }
+                : null,
+            backgroundColor: Colors.white,
+            side: BorderSide(color: Colors.grey[300]!),
+            labelStyle: TextStyle(
+              color: tag.name == '絕版讀賣'
+                  ? const Color(0xFFFF057D)
+                  : Colors.grey[800],
+              fontSize: 13,
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
   Widget _buildReviewsSection(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(16),
@@ -988,22 +1092,37 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
         children: [
           Text('讀者評論', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 16),
-
-          // 模擬評論
-          _buildReviewItem(context, '張小明', '這本書內容豐富，講解詳細，非常適合初學者學習。', 5),
-          _buildReviewItem(context, '李小華', '實用的技術書籍，推薦給想要學習的開發者。', 4),
-          _buildReviewItem(context, '王小強', '書中的範例程式碼很完整，跟著做就能學會。', 5),
+          if (_isLoadingComments)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+            )
+          else if (_comments.isEmpty)
+            Text(
+              '目前還沒有讀者評論',
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: Colors.grey[600],
+                  ),
+            )
+          else ...[
+            ..._comments.map((comment) => _buildReviewItem(context, comment)),
+            if (_comments.length < _commentTotal)
+              Align(
+                alignment: Alignment.center,
+                child: TextButton(
+                  onPressed: _isLoadingMoreComments
+                      ? null
+                      : () => _loadComments(page: _commentPage + 1, append: true),
+                  child: Text(_isLoadingMoreComments ? '載入中…' : '看更多評論'),
+                ),
+              ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _buildReviewItem(
-    BuildContext context,
-    String name,
-    String comment,
-    int rating,
-  ) {
+  Widget _buildReviewItem(BuildContext context, BookComment comment) {
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(12),
@@ -1017,19 +1136,38 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
         children: [
           Row(
             children: [
-              Text(name, style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(width: 8),
-              ...List.generate(5, (index) {
+              Expanded(
+                child: Text(
+                  comment.nickName,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              if (comment.createdAt != null && comment.createdAt!.isNotEmpty)
+                Text(
+                  comment.createdAt!,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Colors.grey[600],
+                      ),
+                ),
+            ],
+          ),
+          if (comment.stars > 0) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: List.generate(5, (index) {
                 return Icon(
-                  index < rating ? Icons.star : Icons.star_border,
+                  index < comment.stars ? Icons.star : Icons.star_border,
                   color: Colors.amber,
                   size: 16,
                 );
               }),
-            ],
-          ),
+            ),
+          ],
           const SizedBox(height: 8),
-          Text(comment, style: Theme.of(context).textTheme.bodyMedium),
+          Text(
+            normalizeBookDescription(comment.content),
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.45),
+          ),
         ],
       ),
     );
@@ -1181,12 +1319,7 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
 
   String? _cleanTaazeText(String? value) {
     if (value == null || value.trim().isEmpty) return null;
-    return _stripHtmlTags(
-      value
-          .replaceAll('<br>', '\n')
-          .replaceAll('\\r', '\n')
-          .replaceAll('\r', '\n'),
-    ).trim();
+    return normalizeBookDescription(value);
   }
 
   DateTime? _tryParseTaazeDate(dynamic value) {
@@ -1237,14 +1370,7 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
   }
 
   String _normalizeDescription(String description) {
-    if (description.trim().isEmpty) {
-      return '暫無內容簡介';
-    }
-    return _stripHtmlTags(description);
-  }
-
-  String _stripHtmlTags(String input) {
-    return input.replaceAll(RegExp(r'<[^>]+>'), '');
+    return normalizeBookDescription(description);
   }
 
   Future<void> _resetAudioPlaybackState() async {

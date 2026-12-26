@@ -139,6 +139,7 @@ class SearchService {
       return SearchResultData(
         books: books,
         hasMore: hasMore,
+        totalCount: total is int ? total : int.tryParse('$total') ?? books.length,
         message: message,
       );
     } catch (e) {
@@ -151,16 +152,18 @@ class SearchService {
 class SearchResultData {
   final List<Book> books;
   final bool hasMore;
+  final int totalCount;
   final String? message;
 
   const SearchResultData({
     required this.books,
     required this.hasMore,
+    this.totalCount = 0,
     this.message,
   });
 
   factory SearchResultData.empty() =>
-      const SearchResultData(books: [], hasMore: false);
+      const SearchResultData(books: [], hasMore: false, totalCount: 0);
 
   String? get intentHint {
     final msg = message;
