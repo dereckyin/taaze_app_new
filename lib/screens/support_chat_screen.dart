@@ -8,8 +8,8 @@ import '../models/support.dart';
 import '../providers/auth_provider.dart';
 import '../providers/support_provider.dart';
 import '../services/support_api_service.dart';
+import '../widgets/session_watcher.dart';
 import '../widgets/support_ai_avatar.dart';
-import 'login_screen.dart';
 
 class SupportChatScreen extends StatefulWidget {
   /// Null = draft mode; conversation is created on first send.
@@ -43,6 +43,8 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
   final ImagePicker _picker = ImagePicker();
   String? _authToken;
   SupportProvider? _supportProvider;
+  late final AuthProvider _auth;
+  String? _ownerId;
   int? _convId;
   bool _showAllHistory = false;
   bool _bootstrapped = false;
@@ -55,7 +57,29 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
   void initState() {
     super.initState();
     _convId = widget.conversationId;
+    _auth = context.read<AuthProvider>();
+    _ownerId = _auth.user?.id;
+    _auth.addListener(_onAuthChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _bootstrap());
+  }
+
+  /// 重新登入後接續載入對話。
+  void _onAuthChanged() {
+    final token = _auth.authToken;
+    if (token == null || token.isEmpty) {
+      _authToken = null;
+      return;
+    }
+    if (_authToken != null || !_bootstrapped || !mounted) return;
+    final userId = _auth.user?.id;
+    if (_ownerId != null && userId != _ownerId && _convId != null) {
+      // 換成其他帳號時，原對話不屬於目前會員。
+      _convId = null;
+      _closed = false;
+      _handoffRouted = false;
+    }
+    _bootstrapped = false;
+    _bootstrap();
   }
 
   @override
@@ -66,6 +90,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
 
   @override
   void dispose() {
+    _auth.removeListener(_onAuthChanged);
     _supportProvider?.stopPolling();
     _scrollController.dispose();
     _textController.dispose();
@@ -74,27 +99,21 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
   }
 
   Future<String?> _requireToken() async {
-    final auth = context.read<AuthProvider>();
-    var token = await auth.tokenForApi();
+    final token = await _auth.tokenForApi();
+    if (!mounted) return null;
     if (token != null && token.isNotEmpty) return token;
-    if (!mounted) return null;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('請先登入會員才能使用客服功能。')),
-    );
-    await Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
-    );
-    if (!mounted) return null;
-    return context.read<AuthProvider>().authToken;
+    await promptRelogin(context);
+    // 登入後由 _onAuthChanged 重新載入，使用者再送出一次即可。
+    return null;
   }
 
   Future<void> _bootstrap() async {
     if (_bootstrapped) return;
     _bootstrapped = true;
-    final token = await _requireToken();
+    final token = await _auth.tokenForApi();
     if (token == null || !mounted) return;
     _authToken = token;
+    _ownerId = _auth.user?.id;
     final convId = _convId;
     if (convId == null) {
       setState(() {});
@@ -102,7 +121,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
     }
     final provider = context.read<SupportProvider>();
     await provider.loadMessages(authToken: token, convId: convId);
-    if (!mounted) return;
+    if (!mounted || _authToken == null) return;
     _syncClosed(provider);
     provider.startPolling(authToken: token, convId: convId);
     _scrollToBottom();
@@ -208,7 +227,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
   Future<void> _send() async {
     final text = _textController.text.trim();
     if (text.isEmpty) return;
-    final token = _authToken ?? await _requireToken();
+    final token = await _requireToken();
     if (token == null || !mounted) return;
     final provider = context.read<SupportProvider>();
 
@@ -240,6 +259,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
     );
     if (!mounted) return;
     if (!ok) {
+      if (_textController.text.isEmpty) _textController.text = text;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(provider.error ?? '送出失敗')),
       );
@@ -253,7 +273,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
   }
 
   Future<void> _pickAndSendImage(ImageSource source) async {
-    final token = _authToken ?? await _requireToken();
+    final token = await _requireToken();
     if (token == null || !mounted) return;
     final file = await _picker.pickImage(
       source: source,
@@ -326,7 +346,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    final token = _authToken ?? await _requireToken();
+    final token = await _requireToken();
     if (token == null || !mounted) return;
     final provider = context.read<SupportProvider>();
     final ok = await provider.closeConversation(
@@ -366,6 +386,8 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final signedIn =
+        (context.watch<AuthProvider>().authToken ?? '').isNotEmpty;
     return Scaffold(
       resizeToAvoidBottomInset: true,
       appBar: AppBar(
@@ -375,7 +397,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
         backgroundColor: Theme.of(context).colorScheme.primary,
         foregroundColor: Colors.white,
         actions: [
-          if (_convId != null && !_closed)
+          if (signedIn && _convId != null && !_closed)
             IconButton(
               tooltip: '結束對話',
               icon: const Icon(Icons.check_circle_outline),
@@ -385,6 +407,12 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
       ),
       body: Consumer<SupportProvider>(
         builder: (context, provider, _) {
+          if (!signedIn) {
+            return LoginRequiredView(
+              message: '登入後即可聯絡客服',
+              onLogin: () => promptRelogin(context),
+            );
+          }
           _syncClosed(provider);
           final convId = _convId;
           final allMessages = convId == null
@@ -419,7 +447,28 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
                     : provider.loadingMessages && allMessages.isEmpty
                         ? const Center(child: CircularProgressIndicator())
                         : allMessages.isEmpty && !showTyping
-                            ? const SizedBox.shrink()
+                            ? (provider.error == null
+                                ? const SizedBox.shrink()
+                                : Center(
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(24),
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(provider.error!,
+                                              textAlign: TextAlign.center),
+                                          const SizedBox(height: 12),
+                                          FilledButton(
+                                            onPressed: () {
+                                              _bootstrapped = false;
+                                              _bootstrap();
+                                            },
+                                            child: const Text('重試'),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ))
                             : ListView.builder(
                                 controller: _scrollController,
                                 padding: const EdgeInsets.all(16),
@@ -449,7 +498,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
                                   final msgIndex = index - msgStart;
                                   return _MessageBubble(
                                     message: visible[msgIndex],
-                                    authToken: _authToken,
+                                    authToken: _auth.authToken,
                                   );
                                 },
                               ),

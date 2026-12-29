@@ -260,8 +260,8 @@ class AuthApiService {
     return '刪除帳號失敗（$statusCode）';
   }
 
-  /// 刷新令牌
-  static Future<LoginResponse> refreshToken(String refreshToken) async {
+  /// 刷新令牌。後端回傳 `access_token`，與登入回應格式不同。
+  static Future<TokenRefreshResult> refreshToken(String refreshToken) async {
     try {
       final response = await http
           .post(
@@ -277,21 +277,45 @@ class AuthApiService {
           )
           .timeout(timeout);
 
-      final responseData = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode == 400 || response.statusCode == 401) {
+        return const TokenRefreshResult.rejected();
+      }
+      if (response.statusCode != 200) {
+        return const TokenRefreshResult.unavailable();
+      }
 
-      if (response.statusCode == 200) {
-        return LoginResponse.fromJson(responseData);
-      } else {
-        return LoginResponse(
-          success: false,
-          error: responseData['message'] ?? '刷新令牌失敗',
-        );
+      final responseData = jsonDecode(response.body) as Map<String, dynamic>;
+      final token = responseData['access_token'] ?? responseData['token'];
+      if (token is! String || token.isEmpty) {
+        return const TokenRefreshResult.unavailable();
       }
-    } catch (e) {
-      if (e is SocketException || e is TimeoutException || e is HttpException) {
-        rethrow; // 讓 Provider 處理網路異常
-      }
-      return LoginResponse(success: false, error: '刷新令牌失敗：${e.toString()}');
+      final next = responseData['refresh_token'] ?? responseData['refreshToken'];
+      return TokenRefreshResult.refreshed(
+        token,
+        next is String && next.isNotEmpty ? next : refreshToken,
+      );
+    } catch (_) {
+      // 網路、逾時或格式錯誤都屬暫時性問題，保留登入狀態稍後再試。
+      return const TokenRefreshResult.unavailable();
     }
   }
+}
+
+enum TokenRefreshStatus { refreshed, rejected, unavailable }
+
+class TokenRefreshResult {
+  final TokenRefreshStatus status;
+  final String? token;
+  final String? refreshToken;
+
+  const TokenRefreshResult.refreshed(this.token, this.refreshToken)
+      : status = TokenRefreshStatus.refreshed;
+  const TokenRefreshResult.rejected()
+      : status = TokenRefreshStatus.rejected,
+        token = null,
+        refreshToken = null;
+  const TokenRefreshResult.unavailable()
+      : status = TokenRefreshStatus.unavailable,
+        token = null,
+        refreshToken = null;
 }

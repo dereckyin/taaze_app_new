@@ -4,7 +4,7 @@ import 'package:provider/provider.dart';
 import '../models/support.dart';
 import '../providers/auth_provider.dart';
 import '../providers/support_provider.dart';
-import 'login_screen.dart';
+import '../widgets/session_watcher.dart';
 import 'support_chat_screen.dart';
 
 class SupportConversationsScreen extends StatefulWidget {
@@ -23,36 +23,44 @@ class SupportConversationsScreen extends StatefulWidget {
 
 class _SupportConversationsScreenState
     extends State<SupportConversationsScreen> {
+  late final AuthProvider _auth;
+  late bool _hadToken;
+
+  bool get _hasToken => (_auth.authToken ?? '').isNotEmpty;
+
   @override
   void initState() {
     super.initState();
+    _auth = context.read<AuthProvider>();
+    _hadToken = _hasToken;
+    _auth.addListener(_onAuthChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
-  Future<String?> _token() async {
-    final auth = context.read<AuthProvider>();
-    var token = await auth.tokenForApi();
-    if (token != null && token.isNotEmpty) return token;
-    if (!mounted) return null;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('請先登入會員才能使用客服功能。')),
-    );
-    await Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
-    );
-    if (!mounted) return null;
-    return context.read<AuthProvider>().authToken;
+  @override
+  void dispose() {
+    _auth.removeListener(_onAuthChanged);
+    super.dispose();
   }
 
+  void _onAuthChanged() {
+    final signedIn = !_hadToken && _hasToken;
+    _hadToken = _hasToken;
+    if (signedIn) _load();
+  }
+
+  // 未登入時由畫面內的登入按鈕處理，避免 App 啟動就跳出登入頁。
   Future<void> _load() async {
-    final token = await _token();
+    if (!mounted) return;
+    final token = await _auth.tokenForApi();
     if (token == null || !mounted) return;
     await context.read<SupportProvider>().refreshConversations(token);
   }
 
   Future<void> _startChat() async {
-    final token = await _token();
+    var token = await _auth.tokenForApi();
+    if (!mounted) return;
+    token ??= await promptRelogin(context);
     if (token == null || !mounted) return;
     await Navigator.push(
       context,
@@ -86,7 +94,14 @@ class _SupportConversationsScreenState
 
   @override
   Widget build(BuildContext context) {
-    final body = Consumer<SupportProvider>(
+    final signedIn =
+        (context.watch<AuthProvider>().authToken ?? '').isNotEmpty;
+    final body = !signedIn
+        ? LoginRequiredView(
+            message: '登入後即可聯絡客服',
+            onLogin: () => promptRelogin(context),
+          )
+        : Consumer<SupportProvider>(
       builder: (context, provider, _) {
         if (provider.loadingList && provider.conversations.isEmpty) {
           return const Center(child: CircularProgressIndicator());
@@ -166,11 +181,12 @@ class _SupportConversationsScreenState
       return Stack(
         children: [
           body,
-          Positioned(
-            right: 16,
-            bottom: 16,
-            child: fab,
-          ),
+          if (signedIn)
+            Positioned(
+              right: 16,
+              bottom: 16,
+              child: fab,
+            ),
         ],
       );
     }
@@ -181,7 +197,7 @@ class _SupportConversationsScreenState
         backgroundColor: Theme.of(context).colorScheme.primary,
         foregroundColor: Colors.white,
       ),
-      floatingActionButton: fab,
+      floatingActionButton: signedIn ? fab : null,
       body: body,
     );
   }

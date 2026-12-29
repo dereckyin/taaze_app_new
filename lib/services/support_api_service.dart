@@ -5,6 +5,19 @@ import 'package:http/http.dart' as http;
 
 import '../config/api_config.dart';
 import '../models/support.dart';
+import 'auth_session.dart';
+
+class SupportApiException implements Exception {
+  final String message;
+  final int? statusCode;
+
+  const SupportApiException(this.message, {this.statusCode});
+
+  bool get isAuthError => statusCode == 401;
+
+  @override
+  String toString() => message;
+}
 
 class SupportApiService {
   static String get baseUrl => ApiConfig.baseUrl;
@@ -16,6 +29,33 @@ class SupportApiService {
         'Accept': 'application/json',
         'Authorization': 'Bearer $authToken',
       };
+
+  static Future<http.Response> _get(String token, Uri uri) =>
+      AuthSession.send(token, (t) => http.get(uri, headers: _headers(t)).timeout(timeout));
+
+  static Future<http.Response> _post(String token, Uri uri, {String? body}) =>
+      AuthSession.send(token, (t) => http.post(uri, headers: _headers(t), body: body).timeout(timeout));
+
+  static SupportApiException _error(http.Response res, String fallback) {
+    final code = res.statusCode;
+    var message = fallback;
+    if (code == 401) {
+      message = AuthSession.handler == null || AuthSession.handler!.hasSession
+          ? '暫時無法驗證登入狀態，請稍後再試'
+          : '登入已過期，請重新登入';
+    } else if (code == 429) {
+      message = '操作太頻繁，請稍後再試';
+    } else if (code >= 500) {
+      message = '客服服務暫時無法使用，請稍後再試';
+    } else if (code == 400 || code == 404) {
+      try {
+        final data = jsonDecode(utf8.decode(res.bodyBytes));
+        final detail = data is Map ? data['detail'] : null;
+        if (detail is String && detail.isNotEmpty) message = detail;
+      } catch (_) {}
+    }
+    return SupportApiException(message, statusCode: code);
+  }
 
   /// attachment_url may be `/api/v1/support/media/...` while baseUrl already ends with `/api/v1`.
   static String resolveMediaUrl(String attachmentUrl) {
@@ -30,11 +70,9 @@ class SupportApiService {
     required String authToken,
   }) async {
     final uri = Uri.parse('$baseUrl/support/conversations');
-    final res = await http
-        .get(uri, headers: _headers(authToken))
-        .timeout(timeout);
+    final res = await _get(authToken, uri);
     if (res.statusCode != 200) {
-      throw Exception('List conversations failed: ${res.statusCode} ${res.body}');
+      throw _error(res, '無法載入客服對話，請稍後再試');
     }
     final data = jsonDecode(res.body);
     if (data is! List) return [];
@@ -52,20 +90,18 @@ class SupportApiService {
     bool handoff = false,
   }) async {
     final uri = Uri.parse('$baseUrl/support/conversations');
-    final res = await http
-        .post(
-          uri,
-          headers: _headers(authToken),
+    final res = await _post(
+      authToken,
+      uri,
           body: jsonEncode({
             'body': body,
             if (subject != null && subject.isNotEmpty) 'subject': subject,
             if (category != null && category.isNotEmpty) 'category': category,
             if (handoff) 'handoff': true,
           }),
-        )
-        .timeout(timeout);
+    );
     if (res.statusCode != 200 && res.statusCode != 201) {
-      throw Exception('Create conversation failed: ${res.statusCode} ${res.body}');
+      throw _error(res, '建立對話失敗，請稍後再試');
     }
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     return SupportConversation.fromJson(data);
@@ -85,11 +121,9 @@ class SupportApiService {
     };
     final uri = Uri.parse('$baseUrl/support/conversations/$convId/messages')
         .replace(queryParameters: params);
-    final res = await http
-        .get(uri, headers: _headers(authToken))
-        .timeout(timeout);
+    final res = await _get(authToken, uri);
     if (res.statusCode != 200) {
-      throw Exception('List messages failed: ${res.statusCode} ${res.body}');
+      throw _error(res, '無法載入訊息，請稍後再試');
     }
     final data = jsonDecode(res.body);
     if (data is! List) return [];
@@ -106,19 +140,17 @@ class SupportApiService {
     String? attachmentUrl,
   }) async {
     final uri = Uri.parse('$baseUrl/support/conversations/$convId/messages');
-    final res = await http
-        .post(
-          uri,
-          headers: _headers(authToken),
+    final res = await _post(
+      authToken,
+      uri,
           body: jsonEncode({
             'body': body,
             if (attachmentUrl != null && attachmentUrl.isNotEmpty)
               'attachment_url': attachmentUrl,
           }),
-        )
-        .timeout(timeout);
+    );
     if (res.statusCode != 200 && res.statusCode != 201) {
-      throw Exception('Send message failed: ${res.statusCode} ${res.body}');
+      throw _error(res, '送出失敗，請稍後再試');
     }
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     return SupportMessage.fromJson(data);
@@ -132,22 +164,24 @@ class SupportApiService {
     String contentType = 'image/jpeg',
   }) async {
     final uri = Uri.parse('$baseUrl/support/conversations/$convId/images');
-    final req = http.MultipartRequest('POST', uri);
-    req.headers['Authorization'] = 'Bearer $authToken';
-    req.headers['Accept'] = 'application/json';
-    // contentType kept for API compatibility; server also sniffs by filename.
-    req.fields['content_type'] = contentType;
-    req.files.add(
-      await http.MultipartFile.fromPath(
-        'file',
-        filePath,
-        filename: filename,
-      ),
-    );
-    final streamed = await req.send().timeout(uploadTimeout);
-    final res = await http.Response.fromStream(streamed);
+    final res = await AuthSession.send(authToken, (t) async {
+      final req = http.MultipartRequest('POST', uri);
+      req.headers['Authorization'] = 'Bearer $t';
+      req.headers['Accept'] = 'application/json';
+      // contentType kept for API compatibility; server also sniffs by filename.
+      req.fields['content_type'] = contentType;
+      req.files.add(
+        await http.MultipartFile.fromPath(
+          'file',
+          filePath,
+          filename: filename,
+        ),
+      );
+      final streamed = await req.send().timeout(uploadTimeout);
+      return http.Response.fromStream(streamed);
+    });
     if (res.statusCode != 200 && res.statusCode != 201) {
-      throw Exception('Upload image failed: ${res.statusCode} ${res.body}');
+      throw _error(res, '圖片上傳失敗，請稍後再試');
     }
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     return SupportMessage.fromJson(data);
@@ -158,17 +192,12 @@ class SupportApiService {
     required String attachmentUrl,
   }) async {
     final uri = Uri.parse(resolveMediaUrl(attachmentUrl));
-    final res = await http
-        .get(
-          uri,
-          headers: {
-            'Authorization': 'Bearer $authToken',
-            'Accept': '*/*',
-          },
-        )
-        .timeout(timeout);
+    final res = await AuthSession.send(
+      authToken,
+      (t) => http.get(uri, headers: {'Authorization': 'Bearer $t', 'Accept': '*/*'}).timeout(timeout),
+    );
     if (res.statusCode != 200) {
-      throw Exception('Fetch media failed: ${res.statusCode}');
+      throw _error(res, '無法載入圖片');
     }
     return res.bodyBytes;
   }
@@ -178,11 +207,9 @@ class SupportApiService {
     required int convId,
   }) async {
     final uri = Uri.parse('$baseUrl/support/conversations/$convId/close');
-    final res = await http
-        .post(uri, headers: _headers(authToken))
-        .timeout(timeout);
+    final res = await _post(authToken, uri);
     if (res.statusCode != 200) {
-      throw Exception('Close conversation failed: ${res.statusCode} ${res.body}');
+      throw _error(res, '無法結束對話，請稍後再試');
     }
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     return SupportConversation.fromJson(data);
@@ -193,21 +220,17 @@ class SupportApiService {
     required int convId,
   }) async {
     final uri = Uri.parse('$baseUrl/support/conversations/$convId/read');
-    final res = await http
-        .post(uri, headers: _headers(authToken))
-        .timeout(timeout);
+    final res = await _post(authToken, uri);
     if (res.statusCode != 204 && res.statusCode != 200) {
-      throw Exception('Mark read failed: ${res.statusCode} ${res.body}');
+      throw _error(res, '無法更新已讀狀態');
     }
   }
 
   static Future<int> unreadCount({required String authToken}) async {
     final uri = Uri.parse('$baseUrl/support/unread-count');
-    final res = await http
-        .get(uri, headers: _headers(authToken))
-        .timeout(timeout);
+    final res = await _get(authToken, uri);
     if (res.statusCode != 200) {
-      throw Exception('Unread count failed: ${res.statusCode} ${res.body}');
+      throw _error(res, '無法取得未讀訊息數');
     }
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     final raw = data['unread_count'] ?? data['unreadCount'] ?? 0;

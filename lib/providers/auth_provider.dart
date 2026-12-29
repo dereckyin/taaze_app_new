@@ -7,14 +7,20 @@ import '../models/user.dart';
 import '../models/captcha_response.dart';
 import '../models/oauth_user.dart';
 import '../services/auth_api_service.dart';
+import '../services/auth_session.dart';
 import '../services/oauth_service.dart';
 import '../services/notification_service.dart';
 import '../config/api_config.dart';
 import '../config/test_config.dart';
 
 const _authApiBaseUrlKey = 'auth_api_base_url';
+const _authRenewedAtKey = 'auth_renewed_at';
 
-class AuthProvider with ChangeNotifier {
+class AuthProvider with ChangeNotifier implements AuthSessionHandler {
+  AuthProvider() {
+    AuthSession.handler = this;
+  }
+
   User? _user;
   bool _isLoading = false;
   String? _error;
@@ -31,6 +37,15 @@ class AuthProvider with ChangeNotifier {
   CaptchaResponse? _currentCaptcha;
   String? _authToken;
   String? _refreshToken;
+  DateTime? _renewedAt;
+  DateTime? _lastRenewFailure;
+  Future<TokenRefreshStatus>? _refreshInFlight;
+  bool _sessionExpired = false;
+  bool _expiryNoticePending = false;
+
+  /// 使用中的會員每天最多背景續期一次，讓登入期限持續往後延。
+  static const Duration renewInterval = Duration(hours: 24);
+  static const Duration _renewRetryDelay = Duration(minutes: 5);
 
   // OAuth相關屬性
   OAuthUser? _oauthUser;
@@ -53,6 +68,16 @@ class AuthProvider with ChangeNotifier {
 
   CaptchaResponse? get currentCaptcha => _currentCaptcha;
   String? get authToken => _authToken;
+
+  /// 上一次登入因過期而自動登出，且尚未重新登入。
+  bool get sessionExpired => _sessionExpired;
+
+  /// 每次登入過期只提示一次。
+  bool takeExpiryNotice() {
+    final pending = _expiryNoticePending;
+    _expiryNoticePending = false;
+    return pending;
+  }
   OAuthUser? get oauthUser => _oauthUser;
   String? get oauthProvider => _oauthProvider;
 
@@ -158,6 +183,7 @@ class AuthProvider with ChangeNotifier {
         _currentCaptcha = null;
         _authToken = loginResponse.token;
         _refreshToken = loginResponse.refreshToken;
+        _startSession();
         if (_authToken != null) {
           await NotificationService.instance.updateAuthToken(_authToken!);
         }
@@ -377,9 +403,8 @@ class AuthProvider with ChangeNotifier {
 
     if (response.token != null) {
       _authToken = response.token;
-    }
-    if (response.refreshToken != null) {
       _refreshToken = response.refreshToken;
+      _startSession();
     }
 
     // 重置登入嘗試次數（OAuth 登入成功）
@@ -677,6 +702,7 @@ class AuthProvider with ChangeNotifier {
       if (response.success) {
         _authToken = response.token;
         _refreshToken = response.refreshToken;
+        _startSession();
 
         if (response.user != null) {
           _user = User(
@@ -784,33 +810,107 @@ class AuthProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  void _startSession() {
+    _renewedAt = DateTime.now();
+    _lastRenewFailure = null;
+    _sessionExpired = false;
+    _expiryNoticePending = false;
+  }
+
   /// 刷新認證令牌
-  Future<bool> refreshAuthToken() async {
-    if (_refreshToken == null) {
-      return false;
+  Future<bool> refreshAuthToken() async =>
+      await _refresh() == TokenRefreshStatus.refreshed;
+
+  /// 同時只送出一個刷新請求，避免同一個 refresh token 被重複使用。
+  Future<TokenRefreshStatus> _refresh() {
+    final refreshToken = _refreshToken;
+    if (refreshToken == null || refreshToken.isEmpty) {
+      return Future.value(TokenRefreshStatus.rejected);
     }
+    return _refreshInFlight ??= _doRefresh(refreshToken)
+        .whenComplete(() => _refreshInFlight = null);
+  }
 
-    try {
-      final response = await AuthApiService.refreshToken(_refreshToken!);
-
-      if (response.success) {
-        _authToken = response.token;
-        _refreshToken = response.refreshToken;
-        // 保存刷新後的token到本地存儲
+  Future<TokenRefreshStatus> _doRefresh(String refreshToken) async {
+    final result = await AuthApiService.refreshToken(refreshToken);
+    // 等待期間已登出或重新登入，丟棄這次結果。
+    if (_refreshToken != refreshToken) {
+      return TokenRefreshStatus.unavailable;
+    }
+    switch (result.status) {
+      case TokenRefreshStatus.refreshed:
+        _authToken = result.token;
+        _refreshToken = result.refreshToken;
+        _renewedAt = DateTime.now();
+        _lastRenewFailure = null;
+        NotificationService.instance.renewAuthToken(result.token!);
         await _saveTokens();
-        notifyListeners();
-        return true;
-      } else {
-        // 刷新失敗時先保留本地登入狀態，交由後續 API 決定是否失效
-        return false;
-      }
-    } catch (e) {
-      // 無論網路或其他錯誤，都先保留既有狀態，讓後續 API 決定是否需要重新登入
-      if (kDebugMode) {
-        print('🔧 [AuthProvider] 刷新 Token 失敗，暫保留狀態: $e');
-      }
-      return true;
+        // 同一會員的續期不通知畫面，避免首頁推薦等區塊重新載入。
+        break;
+      case TokenRefreshStatus.rejected:
+        // access token 若仍有效就繼續用到期滿，之後不再嘗試這個 refresh token。
+        _refreshToken = null;
+        await _saveTokens();
+        break;
+      case TokenRefreshStatus.unavailable:
+        _lastRenewFailure = DateTime.now();
+        break;
     }
+    return result.status;
+  }
+
+  String? _subjectOf(String token) =>
+      _decodeJwtPayload(token)?['sub']?.toString();
+
+  bool _isSameMember(String token) {
+    final current = _authToken;
+    if (current == null) return false;
+    if (current == token) return true;
+    final subject = _subjectOf(token);
+    return subject != null && subject == _subjectOf(current);
+  }
+
+  @override
+  bool get hasSession => _authToken != null;
+
+  @override
+  String currentToken(String token) =>
+      _isSameMember(token) ? _authToken! : token;
+
+  @override
+  Future<AuthRecovery> recover(String rejectedToken) async {
+    final current = _authToken;
+    if (current == null) {
+      return _sessionExpired
+          ? const AuthRecovery.expired()
+          : const AuthRecovery.unavailable();
+    }
+    if (!_isSameMember(rejectedToken)) {
+      return const AuthRecovery.unavailable();
+    }
+    if (current != rejectedToken && !_isTokenExpired(current)) {
+      return AuthRecovery.recovered(current);
+    }
+    final status = await _refresh();
+    final latest = _authToken;
+    if (latest == null) return const AuthRecovery.expired();
+    if (status == TokenRefreshStatus.refreshed) {
+      return AuthRecovery.recovered(latest);
+    }
+    if (status == TokenRefreshStatus.rejected) {
+      await _expireSession();
+      return const AuthRecovery.expired();
+    }
+    return const AuthRecovery.unavailable();
+  }
+
+  Future<void> _expireSession() async {
+    if (_authToken == null && _user == null) return;
+    _sessionExpired = true;
+    _expiryNoticePending = true;
+    NotificationService.instance.clearAuthToken();
+    await _clearAuthSession(debugReason: '登入已過期');
+    notifyListeners();
   }
 
   /// 檢查是否需要驗證碼（始終需要）
@@ -839,6 +939,11 @@ class AuthProvider with ChangeNotifier {
     } else {
       await prefs.remove('refresh_token');
     }
+    if (_renewedAt != null) {
+      await prefs.setInt(_authRenewedAtKey, _renewedAt!.millisecondsSinceEpoch);
+    } else {
+      await prefs.remove(_authRenewedAtKey);
+    }
   }
 
   /// 保存用戶數據到本地存儲
@@ -856,6 +961,10 @@ class AuthProvider with ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     _authToken = prefs.getString('auth_token');
     _refreshToken = prefs.getString('refresh_token');
+    final renewedAt = prefs.getInt(_authRenewedAtKey);
+    _renewedAt = renewedAt == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(renewedAt);
   }
 
   /// 從本地存儲恢復用戶數據
@@ -907,9 +1016,12 @@ class AuthProvider with ChangeNotifier {
 
   /// 清除本地存儲的token和用戶數據
   Future<void> _clearStoredData() async {
+    _renewedAt = null;
+    _lastRenewFailure = null;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('auth_token');
     await prefs.remove('refresh_token');
+    await prefs.remove(_authRenewedAtKey);
     await prefs.remove('user_data');
     await prefs.remove('oauth_user_data');
     await prefs.remove('oauth_provider');
@@ -923,10 +1035,16 @@ class AuthProvider with ChangeNotifier {
     await _loadOAuthData();
     await _initializeSecurityState();
 
-    // 如果 access token 即將過期才刷新，避免不必要的 refresh 旋轉
-    if (_refreshToken != null &&
-        (_authToken == null || _isTokenExpiringSoon(_authToken!))) {
-      await refreshAuthToken();
+    if (_authToken == null && _refreshToken != null) {
+      if (await _refresh() == TokenRefreshStatus.rejected) {
+        await _expireSession();
+      }
+    } else {
+      // 網路不佳時不長時間卡在啟動畫面，續期會在背景完成。
+      await maintainSession().timeout(
+        const Duration(seconds: 8),
+        onTimeout: () {},
+      );
     }
 
     notifyListeners();
@@ -947,8 +1065,7 @@ class AuthProvider with ChangeNotifier {
     } else if (previousBase == null &&
         _refreshToken != null &&
         _authToken != null) {
-      final refreshed = await refreshAuthToken();
-      if (!refreshed) {
+      if (await _refresh() == TokenRefreshStatus.rejected) {
         await _clearAuthSession(debugReason: '目前 API 無法刷新登入狀態');
       }
     }
@@ -960,22 +1077,67 @@ class AuthProvider with ChangeNotifier {
     _authToken = null;
     _refreshToken = null;
     _user = null;
+    _oauthUser = null;
+    _oauthProvider = null;
     await _clearStoredData();
     if (kDebugMode && debugReason != null) {
       print('🔧 [AuthProvider] $debugReason，已清除舊登入狀態');
     }
   }
 
+  /// 維持登入狀態（啟動、回到前景時呼叫）。
+  /// 已過期且無法續期時結束登入；仍有效時在背景續期。
+  Future<void> maintainSession() async {
+    final token = _authToken;
+    if (token == null || token.isEmpty) return;
+
+    if (_isTokenExpiringSoon(token)) {
+      if (await _refresh() == TokenRefreshStatus.rejected &&
+          _authToken == token &&
+          _isTokenExpired(token)) {
+        await _expireSession();
+      }
+      return;
+    }
+
+    if (_shouldRenewInBackground()) {
+      unawaited(_refresh());
+    }
+  }
+
+  bool _shouldRenewInBackground() {
+    final refreshToken = _refreshToken;
+    if (refreshToken == null || _isTokenExpired(refreshToken)) return false;
+    final now = DateTime.now();
+    final failedAt = _lastRenewFailure;
+    if (failedAt != null && now.difference(failedAt) < _renewRetryDelay) {
+      return false;
+    }
+    final renewedAt = _renewedAt;
+    return renewedAt == null ||
+        now.difference(renewedAt).abs() >= renewInterval;
+  }
+
   /// 取得可用於 API 的 token；必要時先嘗試 refresh。
+  /// 登入已過期且無法續期時回傳 null。
   Future<String?> tokenForApi({bool forceRefresh = false}) async {
     if (_authToken == null || _authToken!.isEmpty) {
       return null;
     }
-    if (forceRefresh ||
-        (_refreshToken != null && _isTokenExpiringSoon(_authToken!))) {
-      await refreshAuthToken();
+    if (forceRefresh) {
+      await _refresh();
     }
+    await maintainSession();
     return _authToken;
+  }
+
+  bool _isTokenExpired(String token) =>
+      _isTokenExpiringSoon(token, threshold: Duration.zero);
+
+  @override
+  void dispose() {
+    if (identical(AuthSession.handler, this)) AuthSession.handler = null;
+    super.dispose();
   }
 
   bool _isTokenExpiringSoon(

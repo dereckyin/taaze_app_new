@@ -64,7 +64,8 @@ class MessagesHubScreenState extends State<MessagesHubScreen>
   Future<void> _refreshForTab() async {
     if (!mounted) return;
     final auth = context.read<AuthProvider>();
-    final token = auth.authToken;
+    final token = await auth.tokenForApi();
+    if (!mounted) return;
     if (_tabController.index == 0) {
       if (token != null && token.isNotEmpty) {
         await context.read<SupportProvider>().refreshConversations(token);

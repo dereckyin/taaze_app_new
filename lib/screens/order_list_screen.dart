@@ -7,6 +7,7 @@ import '../models/order_item_summary.dart';
 import '../providers/auth_provider.dart';
 import '../providers/orders_provider.dart';
 import '../widgets/custom_app_bar.dart';
+import '../widgets/session_watcher.dart';
 import 'book_detail_screen.dart';
 
 class OrderListScreen extends StatefulWidget {
@@ -32,7 +33,7 @@ class _OrderListScreenState extends State<OrderListScreen> {
   Future<void> _loadOrders({bool allowRetry = true}) async {
     final authProvider = context.read<AuthProvider>();
     final ordersProvider = context.read<OrdersProvider>();
-    final token = authProvider.authToken;
+    final token = await authProvider.tokenForApi();
     if (token == null) {
       if (!mounted) return;
       _showMessageSnackBar('尚未登入，請重新登入後再查看訂單');
@@ -43,13 +44,12 @@ class _OrderListScreenState extends State<OrderListScreen> {
 
     if (!result.success) {
       if (result.statusCode == 401 && allowRetry) {
-        final refreshed = await authProvider.refreshAuthToken();
-        if (refreshed && authProvider.authToken != null) {
-          if (!mounted) return;
+        final recovery = await authProvider.recover(token);
+        if (!mounted) return;
+        if (recovery.token != null) {
           await _loadOrders(allowRetry: false);
-        } else {
-          if (!mounted) return;
-          _showMessageSnackBar('登入已失效，請重新登入');
+        } else if (!recovery.expired) {
+          _showMessageSnackBar('暫時無法驗證登入狀態，請稍後再試');
         }
       } else if (result.statusCode == 403) {
         if (!mounted) return;
@@ -161,13 +161,17 @@ class _OrderListScreenState extends State<OrderListScreen> {
   }
 
   Widget _buildNotLoggedInState(BuildContext context) {
+    final expired = context.read<AuthProvider>().sessionExpired;
     return _buildMessageState(
       context,
       icon: Icons.person_outline,
-      title: '請先登入',
+      title: expired ? '登入已過期' : '請先登入',
       message: '登入後即可查看您的訂單紀錄',
-      actionLabel: '前往登入',
-      onAction: () => Navigator.of(context).pop(),
+      actionLabel: expired ? '重新登入' : '前往登入',
+      onAction: () async {
+        final token = await promptRelogin(context);
+        if (token != null && mounted) await _loadOrders();
+      },
     );
   }
 

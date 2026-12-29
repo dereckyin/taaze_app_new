@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import '../config/api_config.dart';
 import '../screens/ai_chat_screen.dart';
 import '../models/book.dart';
+import '../services/auth_session.dart';
 
 class AiChatProvider with ChangeNotifier {
   final List<ChatMessage> _messages = [];
@@ -93,22 +94,42 @@ class AiChatProvider with ChangeNotifier {
       payload['product_id'] = product;
     }
 
-    final request = http.Request('POST', uri)
-      ..headers.addAll({
-        'Content-Type': 'application/json',
-        'Accept': 'text/event-stream,application/json',
-        if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
-      })
-      ..body = jsonEncode(payload);
+    Future<http.StreamedResponse> send(String? bearer) {
+      final request = http.Request('POST', uri)
+        ..headers.addAll({
+          'Content-Type': 'application/json',
+          'Accept': 'text/event-stream,application/json',
+          if (bearer != null && bearer.isNotEmpty)
+            'Authorization': 'Bearer $bearer',
+        })
+        ..body = jsonEncode(payload);
+      return _httpClient.send(request).timeout(_requestTimeout);
+    }
 
     try {
-      final response = await _httpClient.send(request).timeout(_requestTimeout);
+      var bearer =
+          token == null || token.isEmpty ? null : AuthSession.currentToken(token);
+      var response = await send(bearer);
+      var retryLater = false;
+      if (response.statusCode == 401 && bearer != null) {
+        final recovery = await AuthSession.recover(bearer);
+        if (recovery.token != null) {
+          await response.stream.drain<void>();
+          bearer = recovery.token;
+          response = await send(bearer);
+        } else {
+          retryLater = !recovery.expired &&
+              (AuthSession.handler?.hasSession ?? false);
+        }
+      }
 
       if (response.statusCode != 200) {
         final errorBody = await response.stream.bytesToString();
         if (response.statusCode == 401) {
           _setAssistantMessageContent(
-            '登入已失效（無效的令牌）。請至「我的」登出後重新登入，再使用 AI 對話。',
+            retryLater
+                ? '暫時無法驗證登入狀態，請稍後再試一次。'
+                : '登入已過期，請重新登入後再使用 AI 對話。',
           );
           _stopStreaming();
           return;

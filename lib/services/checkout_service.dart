@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import '../config/api_config.dart';
 import '../models/cart_item.dart';
 import '../utils/debug_helper.dart';
+import 'auth_session.dart';
 
 class CheckoutService {
   static const Duration _timeout = Duration(seconds: 10);
@@ -49,17 +50,20 @@ class CheckoutService {
     DebugHelper.logApiRequest('POST', uri.toString(), body: payload);
 
     try {
-      final response = await http
-          .post(
-            uri,
-            headers: {
-              'Authorization': 'Bearer $token',
-              'Accept': 'application/json',
-              'Content-Type': 'application/json',
-            },
-            body: json.encode(payload),
-          )
-          .timeout(_timeout);
+      final response = await AuthSession.send(
+        token,
+        (t) => http
+            .post(
+              uri,
+              headers: {
+                'Authorization': 'Bearer $t',
+                'Accept': 'application/json',
+                'Content-Type': 'application/json',
+              },
+              body: json.encode(payload),
+            )
+            .timeout(_timeout),
+      );
 
       DebugHelper.logApiResponse(response.statusCode, response.body);
 
@@ -87,16 +91,19 @@ class CheckoutService {
     DebugHelper.logApiRequest('POST', uri.toString());
 
     try {
-      final response = await http
-          .post(
-            uri,
-            headers: {
-              'Authorization': 'Bearer $token',
-              'Accept': 'application/json',
-              'Content-Type': 'application/json',
-            },
-          )
-          .timeout(_timeout);
+      final response = await AuthSession.send(
+        token,
+        (t) => http
+            .post(
+              uri,
+              headers: {
+                'Authorization': 'Bearer $t',
+                'Accept': 'application/json',
+                'Content-Type': 'application/json',
+              },
+            )
+            .timeout(_timeout),
+      );
 
       DebugHelper.logApiResponse(response.statusCode, response.body);
 

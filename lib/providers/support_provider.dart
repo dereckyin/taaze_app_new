@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../models/support.dart';
+import '../services/auth_session.dart';
 import '../services/support_api_service.dart';
 
 class SupportProvider extends ChangeNotifier {
@@ -28,6 +29,15 @@ class SupportProvider extends ChangeNotifier {
   List<SupportMessage> messagesFor(int convId) =>
       List.unmodifiable(_messagesByConv[convId] ?? const []);
 
+  String _messageFor(Object e) {
+    if (e is SupportApiException) return e.message;
+    if (e is TimeoutException) return '連線逾時，請稍後再試';
+    if (e is FormatException || e is TypeError) {
+      return '客服資料讀取失敗，請稍後再試';
+    }
+    return '網路連線不穩，請檢查網路後再試';
+  }
+
   Future<void> refreshConversations(String authToken) async {
     _loadingList = true;
     _error = null;
@@ -38,7 +48,7 @@ class SupportProvider extends ChangeNotifier {
       _unreadCount =
           await SupportApiService.unreadCount(authToken: authToken);
     } catch (e) {
-      _error = e.toString();
+      _error = _messageFor(e);
     } finally {
       _loadingList = false;
       notifyListeners();
@@ -74,7 +84,7 @@ class SupportProvider extends ChangeNotifier {
       await refreshConversations(authToken);
       return conv;
     } catch (e) {
-      _error = e.toString();
+      _error = _messageFor(e);
       return null;
     } finally {
       _sending = false;
@@ -128,7 +138,7 @@ class SupportProvider extends ChangeNotifier {
             .toList();
       }
     } catch (e) {
-      _error = e.toString();
+      _error = _messageFor(e);
     } finally {
       _loadingMessages = false;
       notifyListeners();
@@ -178,8 +188,13 @@ class SupportProvider extends ChangeNotifier {
       await SupportApiService.markRead(authToken: authToken, convId: convId);
       await refreshUnreadCount(authToken);
       notifyListeners();
-    } catch (_) {
+    } catch (e) {
       // Keep silent on poll errors to avoid UI flicker
+      if (e is SupportApiException &&
+          e.isAuthError &&
+          !(AuthSession.handler?.hasSession ?? true)) {
+        stopPolling();
+      }
     }
   }
 
@@ -203,7 +218,7 @@ class SupportProvider extends ChangeNotifier {
       notifyListeners();
       return true;
     } catch (e) {
-      _error = e.toString();
+      _error = _messageFor(e);
       notifyListeners();
       return false;
     } finally {
@@ -234,7 +249,7 @@ class SupportProvider extends ChangeNotifier {
       notifyListeners();
       return true;
     } catch (e) {
-      _error = e.toString();
+      _error = _messageFor(e);
       notifyListeners();
       return false;
     } finally {
@@ -262,7 +277,7 @@ class SupportProvider extends ChangeNotifier {
       notifyListeners();
       return true;
     } catch (e) {
-      _error = e.toString();
+      _error = _messageFor(e);
       notifyListeners();
       return false;
     }

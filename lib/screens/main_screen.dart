@@ -10,6 +10,7 @@ import 'messages_hub_screen.dart';
 import 'profile_screen.dart';
 import 'ai_chat_screen.dart';
 import '../providers/ai_chat_provider.dart';
+import '../widgets/session_watcher.dart';
 
 class MainScreen extends StatefulWidget {
   static final GlobalKey<MainScreenState> navKey = GlobalKey<MainScreenState>();
@@ -61,7 +62,9 @@ class MainScreenState extends State<MainScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: IndexedStack(index: _currentIndex, children: _screens),
+      body: SessionWatcher(
+        child: IndexedStack(index: _currentIndex, children: _screens),
+      ),
       // Hide AI FAB on 訊息 tab so it does not cover 開始對話.
       floatingActionButton: _currentIndex == MainScreen.messagesTabIndex
           ? null

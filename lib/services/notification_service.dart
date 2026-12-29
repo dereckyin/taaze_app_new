@@ -213,6 +213,21 @@ class NotificationService {
     }
   }
 
+  /// Swap in a renewed token for the same member without re-registering.
+  void renewAuthToken(String authToken) {
+    if (_authToken == null) return;
+    if (_lastRegisteredAuthToken == _authToken) {
+      _lastRegisteredAuthToken = authToken;
+    }
+    _authToken = authToken;
+  }
+
+  /// Forget the auth token after the session expired.
+  void clearAuthToken() {
+    _authToken = null;
+    _lastRegisteredAuthToken = null;
+  }
+
   /// Update auth token after user logs in and register existing device token.
   Future<void> updateAuthToken(String authToken) async {
     _authToken = authToken;
