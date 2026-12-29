@@ -22,6 +22,7 @@ import '../services/podcast_progress_service.dart';
 import '../services/search_service.dart';
 import '../services/book_detail_extras_service.dart';
 import '../utils/book_text.dart';
+import '../utils/product_copy.dart';
 
 class BookDetailScreen extends StatefulWidget {
   final Book book;
@@ -35,6 +36,9 @@ class BookDetailScreen extends StatefulWidget {
 class _BookDetailScreenState extends State<BookDetailScreen> {
   Book? _taazeBook;
   Map<String, dynamic>? _taazeRaw;
+  /// 二手書、回頭書對應的原書資料，只用來判斷能否使用「與書對話」。
+  Map<String, dynamic>? _originalRaw;
+  late final String? _copyKind = copyKindOf(widget.book);
   bool _isLoadingTaaze = false;
   String? _taazeError;
   String? _podcastUrl;
@@ -63,7 +67,7 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
       widget.book.orgProdId ?? widget.book.id;
 
   bool _isAiTalkAllowed() {
-    final raw = _taazeRaw;
+    final raw = _originalRaw ?? _taazeRaw;
     if (raw == null) return false;
 
     final saleDiscRaw = raw['saleDisc']?.toString() ?? '';
@@ -82,7 +86,15 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
     return saleDiscInt <= 85 && !blockedPubIds.contains(pubId);
   }
 
-  Book get _displayBook => _taazeBook ?? widget.book;
+  late final Book _initialBook = _copyKind == null
+      ? widget.book
+      : widget.book.copyWith(productKind: _copyKind);
+
+  Book get _displayBook => _taazeBook ?? _initialBook;
+
+  bool _isUsedCopy(Book book) =>
+      book.resolvedProductKind == BookProductKind.used ||
+      book.resolvedProductKind == BookProductKind.gift;
 
   @override
   void initState() {
@@ -179,8 +191,46 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
     }
   }
 
+  Future<Map<String, dynamic>> _requestTaazeProduct(String lookupId) async {
+    final uri = Uri.parse('https://service.taaze.tw/product/$lookupId');
+    final response = await http.get(uri).timeout(const Duration(seconds: 10));
+    if (response.statusCode != 200) {
+      throw Exception('狀態碼 ${response.statusCode}');
+    }
+    final decoded = json.decode(utf8.decode(response.bodyBytes));
+
+    // API 可能回傳 Map 或 List，統一萃取 book_data
+    Map<String, dynamic>? bookData;
+    if (decoded is Map<String, dynamic>) {
+      bookData = decoded['book_data'] as Map<String, dynamic>? ?? decoded;
+    } else if (decoded is List && decoded.isNotEmpty) {
+      final firstMap = decoded.firstWhere(
+        (e) => e is Map<String, dynamic>,
+        orElse: () => null,
+      );
+      if (firstMap is Map<String, dynamic>) {
+        bookData = firstMap['book_data'] as Map<String, dynamic>? ?? firstMap;
+      }
+    }
+    return bookData ?? <String, dynamic>{};
+  }
+
+  Future<Map<String, dynamic>?> _requestOriginalProduct(String? orgId) async {
+    if (orgId == null || orgId.isEmpty || orgId == widget.book.id.trim()) {
+      return null;
+    }
+    try {
+      final data = await _requestTaazeProduct(orgId);
+      return data.isEmpty ? null : data;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _fetchTaazeDetails() async {
-    final lookupId = _preferredLookupId();
+    final copyId = widget.book.id.trim();
+    final isCopy = _copyKind != null && copyId.isNotEmpty;
+    final lookupId = isCopy ? copyId : _preferredLookupId();
     if (lookupId == null) return;
 
     setState(() {
@@ -189,35 +239,28 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
     });
 
     try {
-      final uri = Uri.parse('https://service.taaze.tw/product/$lookupId');
-      final response =
-          await http.get(uri).timeout(const Duration(seconds: 10));
-      if (response.statusCode != 200) {
-        throw Exception('狀態碼 ${response.statusCode}');
-      }
-      final decoded = json.decode(utf8.decode(response.bodyBytes));
-
-      // API 可能回傳 Map 或 List，統一萃取 book_data
-      Map<String, dynamic>? bookData;
-      if (decoded is Map<String, dynamic>) {
-        bookData = decoded['book_data'] as Map<String, dynamic>? ?? decoded;
-      } else if (decoded is List && decoded.isNotEmpty) {
-        final firstMap = decoded.firstWhere(
-          (e) => e is Map<String, dynamic>,
-          orElse: () => null,
-        );
-        if (firstMap is Map<String, dynamic>) {
-          bookData =
-              firstMap['book_data'] as Map<String, dynamic>? ?? firstMap;
+      final knownOrgId = widget.book.orgProdId?.trim();
+      final pendingOriginal =
+          isCopy ? _requestOriginalProduct(knownOrgId) : null;
+      var bookData = await _requestTaazeProduct(lookupId);
+      Map<String, dynamic>? originalData;
+      if (pendingOriginal != null) {
+        originalData = await pendingOriginal ??
+            ((knownOrgId ?? '').isEmpty
+                ? await _requestOriginalProduct(
+                    _nonEmpty(bookData['orgProdId']))
+                : null);
+        if (bookData.isEmpty && originalData != null) {
+          bookData = withoutSaleFields(originalData);
         }
       }
-      bookData ??= <String, dynamic>{};
       final merged = _mergeBookWithTaazeData(_displayBook, bookData);
 
       if (!mounted) return;
       setState(() {
         _taazeBook = merged;
         _taazeRaw = bookData;
+        _originalRaw = originalData;
         _taazeError = null;
       });
     } catch (e) {
@@ -435,8 +478,15 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (copyKindOf(book) != null) ...[
+                  ProductKindBadge(
+                    label: book.productKindLabel,
+                    kind: book.resolvedProductKind,
+                  ),
+                  const SizedBox(height: 6),
+                ],
                 Text(
-                  book.title,
+                  copyKindOf(book) != null ? book.displayTitle : book.title,
                   style: Theme.of(context).textTheme.headlineSmall,
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
@@ -527,7 +577,7 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(
-              '優惠價 NT\$ ${sale.toStringAsFixed(0)}',
+              '${_isUsedCopy(book) ? '二手價' : '優惠價'} NT\$ ${sale.toStringAsFixed(0)}',
               style: Theme.of(context).textTheme.titleLarge?.copyWith(
                     color: Theme.of(context).colorScheme.primary,
                     fontWeight: FontWeight.bold,
@@ -595,6 +645,9 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
         salePrice.isNotEmpty ||
         listPrice.isNotEmpty;
     if (!hasPromo) return const SizedBox.shrink();
+    final isUsed = _isUsedCopy(_displayBook);
+    // 二手書沒有活動時，價格已顯示在上方。
+    if (isUsed && promoName.isEmpty) return const SizedBox.shrink();
 
     final parsedList = _tryParseOptionalDouble(raw['listPrice']);
     final parsedSale = _tryParseOptionalDouble(raw['salePrice']);
@@ -614,7 +667,8 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
 
     final priceInfo = [
       if (listPrice.isNotEmpty) '定價 NT\$ $listPrice',
-      if (salePrice.isNotEmpty) '優惠價 NT\$ $salePrice',
+      if (salePrice.isNotEmpty)
+        '${isUsed ? '二手價' : '優惠價'} NT\$ $salePrice',
       if (offLabel != null) '折扣 $offLabel' else if (saleDisc.isNotEmpty) '折扣 $saleDisc%',
     ].where((text) => text.isNotEmpty).join(' ｜ ');
 
@@ -1292,13 +1346,20 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
     final publishDate =
         _tryParseTaazeDate(data['publishDate']) ?? original.publishDate;
 
+    final copyKind = copyKindOf(original) ?? copyKindFromDetail(data);
+    final salePrice = _tryParseOptionalDouble(data['salePrice']);
+    final listPrice = _tryParseOptionalDouble(data['listPrice']);
+
     return original.copyWith(
       title: _nonEmpty(data['titleMain']) ?? original.title,
       author: _nonEmpty(data['author']) ?? original.author,
       description: description,
-      price: _tryParseOptionalDouble(data['salePrice']) ??
-          _tryParseOptionalDouble(data['listPrice']) ??
-          original.price,
+      productKind: copyKind,
+      price: copyKind != null
+          ? salePrice ?? original.effectiveSalePrice
+          : salePrice ?? listPrice ?? original.price,
+      salePrice: copyKind != null ? salePrice : null,
+      listPrice: copyKind != null ? listPrice : null,
       imageUrl: imageUrl,
       category: _nonEmpty(data['catName']) ??
           _nonEmpty(data['prodCatNm']) ??
@@ -1307,8 +1368,10 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
           _tryParseOptionalDouble(data['starLevel']) ?? original.rating,
       reviewCount:
           _tryParseOptionalInt(data['seekNum']) ?? original.reviewCount,
-      isAvailable:
-          ((_nonEmpty(data['outOfPrint']) ?? 'N').toUpperCase() != 'Y'),
+      // 絕版只代表新書不再印製，二手書與回頭書仍可購買。
+      isAvailable: copyKind != null
+          ? original.isAvailable
+          : ((_nonEmpty(data['outOfPrint']) ?? 'N').toUpperCase() != 'Y'),
       publishDate: publishDate,
       isbn: _nonEmpty(data['isbn']) ?? original.isbn,
       pages: _tryParseOptionalInt(data['pages']) ?? original.pages,

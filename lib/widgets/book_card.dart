@@ -92,11 +92,11 @@ class PriceDisplay extends StatelessWidget {
   }
 }
 
-class _ProductKindBadge extends StatelessWidget {
+class ProductKindBadge extends StatelessWidget {
   final String label;
   final BookProductKind kind;
 
-  const _ProductKindBadge({required this.label, required this.kind});
+  const ProductKindBadge({super.key, required this.label, required this.kind});
 
   @override
   Widget build(BuildContext context) {
@@ -385,7 +385,7 @@ class BookListTile extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (showProductKind) ...[
-                      _ProductKindBadge(
+                      ProductKindBadge(
                         label: book.productKindLabel,
                         kind: book.resolvedProductKind,
                       ),

@@ -6,6 +6,7 @@ import '../providers/watchlist_provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/cart_provider.dart';
 import '../models/book.dart';
+import '../utils/product_copy.dart';
 import '../widgets/cached_image_widget.dart';
 import 'book_detail_screen.dart';
 
@@ -279,7 +280,8 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
 
   Future<void> _fetchDetail(String id, {required String lookupId}) async {
     try {
-      final uri = Uri.parse('https://service.taaze.tw/product/$lookupId');
+      final uri = Uri.parse(
+          'https://service.taaze.tw/product/${productDetailId(id, lookupId)}');
       final response = await http.get(uri).timeout(const Duration(seconds: 8));
       if (response.statusCode != 200) {
         return;
